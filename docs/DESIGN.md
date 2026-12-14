@@ -12,11 +12,13 @@ planned, sharing `core/`, `sdcard/`, `tools/` and `tests/`.
 ## Layout
 
 ```
-core/          board-independent logic (Arduino library, added with --library)
+core/          board-independent logic (Arduino library, added with --library):
+               traps.* (loading, matching), text.* (rows, hex, logs, HTTP replies)
 boards/wio/    Wio Terminal: main/ (SAMD51), radio/ (RTL8720DN), flash.sh
 sdcard/        what goes on the SD card
 tools/         gen_traps.py (trap generator), sdpush.py (upload over USB)
-tests/         run.sh: the trap matcher built for the PC against sdcard/cves
+tests/         run.sh: the trap matcher built for the PC against sdcard/cves;
+               fuzz/: fuzzing of everything that reads outside data
 docs/          this file, traps-report.md (last generator run)
 ```
 
@@ -169,8 +171,13 @@ honeypot (no shell, no OS services, no interpreter, nothing to pivot with), but 
 none:
 
 - **Our own C++ parsing hostile input.** No memory protection on either chip: a buffer
-  overflow would be easier to exploit than on Linux. Keep every parser bounded and
-  fuzz it on the PC (`tests/`, AddressSanitizer + libFuzzer).
+  overflow would be easier to exploit than on Linux. Every parser is bounded and
+  fuzzed on the PC: `tests/fuzz/run.sh [seconds]` builds `core/` with clang's
+  libFuzzer, AddressSanitizer and UndefinedBehaviorSanitizer and feeds it mutated
+  input through three doors: `request` (an attacker's bytes), `row` (radio serial
+  rows, also with valid checksums), `bundle` (a damaged or hostile trap bundle).
+  Code that reads outside data belongs in `core/` so it can be fuzzed; the radio's
+  socket code is small and reviewed by hand (every copy bounded by its buffer).
 - **The vendor's closed Wi-Fi stack.** The RTL8720's driver, lwIP and TLS come as
   binary libraries in the AmebaD core: 3.1.9 from Realtek's own index (Seeed's stops
   at 3.0.5). Fixes never arrive automatically: rebuild and reflash.

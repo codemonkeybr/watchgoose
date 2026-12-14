@@ -11,6 +11,7 @@
 #include <TFT_eSPI.h>
 #include <time.h>
 
+#include "text.h"
 #include "traps.h"
 
 static_assert(SERIAL_BUFFER_SIZE >= 2048, "build with boards/wio/flash.sh (bigger serial buffer)");
@@ -281,34 +282,7 @@ static const char *serviceName(int port) {
   }
 }
 
-// Printable ASCII kept, everything else as \xNN, so the log stays valid UTF-8.
-static void printable(char *out, size_t size, const char *in, int len) {
-  size_t n = 0;
-  for (int i = 0; i < len && n + 5 < size; i++) {
-    const uint8_t c = in[i];
-    if (c >= 32 && c < 127) out[n++] = c;
-    else if (c == '\r') { out[n++] = '\\'; out[n++] = 'r'; }
-    else if (c == '\n') { out[n++] = '\\'; out[n++] = 'n'; }
-    else n += snprintf(out + n, size - n, "\\x%02X", c);
-  }
-  out[n] = 0;
-}
 
-static void header(const Request &r, const char *name, char *out, size_t size) {
-  out[0] = 0;
-  const int n = strlen(name);
-  for (int i = 0; i + n < r.headersLen; i++) {
-    if ((i == 0 || r.headers[i - 1] == '\n') && !strncasecmp(r.headers + i, name, n) &&
-        r.headers[i + n] == ':') {
-      int start = i + n + 1;
-      while (start < r.headersLen && r.headers[start] == ' ') start++;
-      int end = start;
-      while (end < r.headersLen && r.headers[end] != '\r' && r.headers[end] != '\n') end++;
-      printable(out, size, r.headers + start, end - start);
-      return;
-    }
-  }
-}
 
 static void logEvent(JsonDocument &ev) {
   if (Serial.dtr()) {  // live feed on USB: "#EV {...}"
@@ -337,16 +311,6 @@ static void stamp(JsonDocument &ev) {
   }
 }
 
-static int httpReply(char *out, size_t size, int port, int status, const char *body) {
-  const char *reason = status == 200 ? "OK" : status == 201 ? "Created" : status == 302 ? "Found"
-                     : status == 400 ? "Bad Request" : status == 401 ? "Unauthorized"
-                     : status == 403 ? "Forbidden" : status == 404 ? "Not Found"
-                     : status == 500 ? "Internal Server Error" : "Service Unavailable";
-  return snprintf(out, size,
-                  "HTTP/1.1 %d %s\r\nServer: %s\r\nContent-Type: text/html\r\n"
-                  "Content-Length: %d\r\nConnection: close\r\n\r\n%s",
-                  status, reason, serverFor(port), (int)strlen(body), body);
-}
 
 static void answerHttp(int id, int port, const Request &r, const int *hits, int nHits) {
   int status = 404;
@@ -364,17 +328,13 @@ static void answerHttp(int id, int port, const Request &r, const int *hits, int 
             sizeof(body));
   }
   char reply[800];
-  const int len = httpReply(reply, sizeof(reply), port, status, body);
+  const int len = httpReply(reply, sizeof(reply), serverFor(port), status, body);
   sendReply(id, reply, min(len, (int)sizeof(reply) - 1));
 }
 
 static void handleRequest(int id, int port, const char *from, bool wait, const char *hex) {
   static char buf[CAPTURE + 1];
-  int len = 0;
-  for (; hex[0] && hex[1] && len < CAPTURE; hex += 2) {
-    const char pair[3] = {hex[0], hex[1], 0};
-    buf[len++] = (char)strtol(pair, nullptr, 16);
-  }
+  const int len = hexDecode(hex, buf, CAPTURE);
   buf[len] = 0;
 
   if (port == rotatingPort()) lastRotatingHit = millis();
@@ -404,7 +364,7 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
     ev["method"] = field;
     printable(field, sizeof(field), r.path, r.pathLen);
     ev["path"] = field;
-    header(r, "User-Agent", field, sizeof(field));
+    headerValue(r, "User-Agent", field, sizeof(field));
     if (field[0]) ev["user_agent"] = field;
   }
   ev["bytes"] = len;
@@ -440,21 +400,9 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
 }
 
 static void handleRow(char *row) {
-  if (row[0] != '$') return;
-  char *star = strrchr(row, '*');
-  if (!star) return;
-  uint8_t sum = 0;
-  for (char *p = row + 1; p < star; p++) sum ^= *p;
-  if (sum != strtoul(star + 1, nullptr, 16)) return;
-  *star = 0;
-  // Split on commas without strtok, so an empty last field (no data) is kept.
   char *fields[8] = {};
-  int n = 0;
-  for (char *p = row + 1; p && n < 8;) {
-    fields[n++] = p;
-    p = strchr(p, ',');
-    if (p) *p++ = 0;
-  }
+  const int n = splitRow(row, fields, 8);
+  if (n < 1) return;
   const char *type = fields[0];
 
   if (!strcmp(type, "READY")) {

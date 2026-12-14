@@ -70,7 +70,7 @@ core/        board-independent logic
 boards/wio/  Wio Terminal firmware (two chips) and flash script
 sdcard/      SD card contents: config examples, traps
 tools/       trap generator, USB upload
-tests/       trap matcher tests that run on a PC
+tests/       trap matcher tests and fuzzing that run on a PC
 docs/        design notes
 ```
 
