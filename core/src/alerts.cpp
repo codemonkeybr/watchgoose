@@ -35,33 +35,71 @@ static void headerSafe(char *out, size_t size, const char *in) {
   out[n] = 0;
 }
 
+// A number or a string, as text (chat ids are numbers in Telegram's own output).
+static void textOf(JsonVariant v, char *out, size_t size) {
+  out[0] = 0;
+  if (v.is<const char *>()) snprintf(out, size, "%s", v.as<const char *>());
+  else if (v.is<long long>()) snprintf(out, size, "%lld", v.as<long long>());
+}
+
+static void problem(AlertConfig &c, int index, const char *format, const char *what) {
+  if (c.problem[0]) return;
+  if (index < 0) snprintf(c.problem, sizeof(c.problem), "%s", what);
+  else snprintf(c.problem, sizeof(c.problem), "alert %d (%s): %s", index + 1, format, what);
+}
+
 bool parseAlertConfig(const char *json, size_t len, AlertConfig &out) {
   memset(&out, 0, sizeof(out));
   JsonDocument doc;
-  if (deserializeJson(doc, json, len)) return false;
+  const DeserializationError err = deserializeJson(doc, json, len);
+  if (err) {
+    snprintf(out.problem, sizeof(out.problem), "not valid JSON (%s)", err.c_str());
+    return false;
+  }
   headerSafe(out.name, sizeof(out.name), doc["name"] | "watchgoose");
   out.maxPerHour = doc["max_per_hour"] | 20;
   if (out.maxPerHour < 1) out.maxPerHour = 1;
   if (out.maxPerHour > 600) out.maxPerHour = 600;
   JsonArray list = doc["alerts"];
-  if (list.isNull()) return false;
+  if (list.isNull()) {
+    problem(out, -1, "", "no \"alerts\" list");
+    return false;
+  }
+  int index = -1;
   for (JsonObject a : list) {
-    if (out.count >= 4) break;
+    index++;
+    if (out.count >= 4) {
+      problem(out, index, "", "only 4 alerts are used");
+      break;
+    }
     AlertTarget &t = out.targets[out.count];
     memset(&t, 0, sizeof(t));
-    const char *format = a["format"] | "";
+    char format[16];
+    snprintf(format, sizeof(format), "%s", a["format"] | "?");
     t.minSeverity = severityFrom(a["min_severity"]);
     const char *token = a["token"] | "";
-    if (strlen(token) >= sizeof(t.token) || !cleanToken(token)) continue;
+    if (strlen(token) >= sizeof(t.token) || !cleanToken(token)) {
+      problem(out, index, format, "token too long or has spaces/commas");
+      continue;
+    }
     strcpy(t.token, token);
     if (!strcmp(format, "telegram")) {
-      const char *bot = a["bot_token"] | "";
-      const char *chat = a["chat_id"] | "";
-      if (!*bot || !*chat || !cleanToken(bot) || !cleanToken(chat) || strlen(chat) >= sizeof(t.chatId)) continue;
-      char url[200];
-      if (snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/sendMessage", bot) >= (int)sizeof(url))
+      char bot[128], chat[40];
+      textOf(a["bot_token"], bot, sizeof(bot));
+      textOf(a["chat_id"], chat, sizeof(chat));
+      if (!*bot) { problem(out, index, format, "missing bot_token"); continue; }
+      if (!*chat) { problem(out, index, format, "missing chat_id"); continue; }
+      if (!cleanToken(bot)) { problem(out, index, format, "bot_token has spaces or commas"); continue; }
+      if (!cleanToken(chat) || strlen(chat) >= sizeof(t.chatId)) {
+        problem(out, index, format, "chat_id is not a plain id");
         continue;
-      if (!parseUrl(url, t.url)) continue;
+      }
+      char url[200];
+      if (snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/sendMessage", bot) >= (int)sizeof(url) ||
+          !parseUrl(url, t.url)) {
+        problem(out, index, format, "bot_token too long");
+        continue;
+      }
       strcpy(t.chatId, chat);
       t.token[0] = 0;  // Telegram authenticates through the bot token in the path
       t.format = FMT_TELEGRAM;
@@ -69,8 +107,14 @@ bool parseAlertConfig(const char *json, size_t len, AlertConfig &out) {
       if (!strcmp(format, "ntfy")) t.format = FMT_NTFY;
       else if (!strcmp(format, "opencanary")) t.format = FMT_OPENCANARY;
       else if (!strcmp(format, "json")) t.format = FMT_JSON;
-      else continue;
-      if (!parseUrl(a["url"] | "", t.url)) continue;
+      else {
+        problem(out, index, format, "unknown format (ntfy, telegram, opencanary, json)");
+        continue;
+      }
+      if (!parseUrl(a["url"] | "", t.url)) {
+        problem(out, index, format, "url missing or not http(s)://host/path");
+        continue;
+      }
     }
     out.count++;
   }

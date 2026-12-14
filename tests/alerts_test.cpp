@@ -52,7 +52,14 @@ int main() {
         c.targets[1].format == FMT_TELEGRAM && !strcmp(c.targets[1].url.host, "api.telegram.org") &&
             !strcmp(c.targets[1].url.path, "/bot123:ABC_def/sendMessage") && c.targets[1].url.tls);
   check("min severity", c.targets[0].minSeverity == 0 && c.targets[1].minSeverity == SEV_HIGH);
-  check("no alerts list = off", !parseAlertConfig("{\"name\":\"x\"}", 12, c) && c.count == 0);
+  check("no alerts list = off", !parseAlertConfig("{\"name\":\"x\"}", 12, c) && c.count == 0 &&
+                                    strstr(c.problem, "alerts"));
+  const char *numeric = R"({"alerts":[{"format":"telegram","bot_token":"1:A","chat_id":123456789}]})";
+  check("telegram chat_id as a number", parseAlertConfig(numeric, strlen(numeric), c) && !strcmp(c.targets[0].chatId, "123456789"));
+  const char *noChat = R"({"alerts":[{"format":"telegram","bot_token":"1:SECRET"}]})";
+  check("problem names the field, not the secret", !parseAlertConfig(noChat, strlen(noChat), c) &&
+                                                     strstr(c.problem, "missing chat_id") && !strstr(c.problem, "SECRET"));
+  check("bad JSON reported", !parseAlertConfig("{oops", 5, c) && strstr(c.problem, "not valid JSON"));
 
   parseAlertConfig(cfg, strlen(cfg), c);
   AlertEvent e = sample();

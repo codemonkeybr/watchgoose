@@ -774,8 +774,14 @@ static void alertRow(const char *type, char **fields, int n) {
   if (!strcmp(type, "HEAD") && n > 2) {
     al.status = atoi(fields[2]);
   } else if (!strcmp(type, "DONE")) {
-    char failure[24];
+    char failure[96];
     snprintf(failure, sizeof(failure), "HTTP %d", al.status);
+    if (n > 3 && fields[3][0]) {  // the server's explanation, e.g. Telegram's description
+      char raw[121], text[80];
+      const int len = hexDecode(fields[3], raw, 120);
+      printable(text, sizeof(text), raw, len);
+      snprintf(failure, sizeof(failure), "HTTP %d: %s", al.status, text);
+    }
     const bool ok = al.status >= 200 && al.status < 300;
     alertFinish(ok ? nullptr : failure, al.status >= 400 && al.status < 500 && al.status != 429);
   } else if (!strcmp(type, "FAIL")) {
@@ -915,6 +921,7 @@ void setup() {
   installedVersion = readInstalledVersion();
   ev["traps_version"] = installedVersion;
   ev["alert_targets"] = alertsOn ? alertCfg.count : 0;
+  if (alertCfg.problem[0]) ev["alerts_problem"] = alertCfg.problem;
   logEvent(ev);
 
   RTL8720D.begin(115200);

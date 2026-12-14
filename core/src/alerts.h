@@ -33,10 +33,11 @@ struct AlertConfig {
   AlertTarget targets[4];
   int count;
   int maxPerHour;
+  char problem[96];  // first thing wrong with the file, "" if none; never holds secrets
 };
 
-// Reads alerts.json. Targets with a bad format or URL are skipped. False if the file
-// is not usable at all (then alerts are off).
+// Reads alerts.json. Targets with a bad format or URL are skipped (problem says
+// which and why). False if no target is usable (then alerts are off).
 bool parseAlertConfig(const char *json, size_t len, AlertConfig &out);
 
 // One event, flattened for alerts. Strings are already printable (no control bytes).

@@ -16,7 +16,9 @@
 //                                                 (-1 if none)
 //                  $DATA,id,hex                   download: up to 256 body bytes; send
 //                                                 the next chunk only after $ACK
-//                  $DONE,id,bytes                 download complete
+//                  $DONE,id,bytes[,hex]           download complete; after an error
+//                                                 status to a POST, hex = the start of
+//                                                 the response (the server's reason)
 //                  $FAIL,id,reason                download failed
 //   main -> radio  $W,hex(ssid),hex(password)     credentials
 //                  $PORTS,p,p,...                 ports to listen on (at most 4)
@@ -350,7 +352,9 @@ static struct {
   int id;
   bool tls;
   int sock;            // plain HTTP: our own lwIP socket
-  bool discard;        // POST: only the status matters
+  bool discard;        // POST: only the status matters...
+  uint8_t why[120];    // ...and, after an error status, the start of the explanation
+  int whyLen;
   bool headDone;
   int status;          // from the status line; 0 until it is read
   char line[160];      // header line being read; longer lines are cut (ignored)
@@ -371,6 +375,7 @@ static void downloadEnd(const char *failure) {
     Row r("DONE");
     r.field(dl.id);
     r.field((int)dl.sent);
+    if (dl.whyLen) r.hex(dl.why, dl.whyLen);
   }
   if (tlsConn) {
     tlsConn->stop();
@@ -482,7 +487,7 @@ static void headLine() {
       r.field(dl.status);
       r.field((int)dl.length);
     }
-    if (dl.discard) downloadEnd(nullptr);
+    if (dl.discard && dl.status < 300) downloadEnd(nullptr);
   } else if (startsWithNocase(dl.line, "content-length:")) {
     dl.length = atol(dl.line + 15);
   }
@@ -491,7 +496,9 @@ static void headLine() {
 
 static void parseHead(const uint8_t *buf, int n) {
   for (int i = 0; i < n && dl.active; i++) {
-    if (dl.headDone) {
+    if (dl.headDone && dl.discard) {
+      if (dl.whyLen < (int)sizeof(dl.why)) dl.why[dl.whyLen++] = buf[i];
+    } else if (dl.headDone) {
       dl.pending[dl.pendingLen++] = buf[i];  // n <= sizeof(pending)
     } else if (buf[i] == '\n') {
       headLine();
@@ -522,13 +529,22 @@ static void downloadPump() {
     dl.last = now;
     if (!dl.headDone) {
       parseHead(buf, n);
+    } else if (dl.discard) {  // an error response to a POST: keep the start of it
+      const int room = (int)sizeof(dl.why) - dl.whyLen;
+      const int keep = n < room ? n : room;
+      memcpy(dl.why + dl.whyLen, buf, keep);
+      dl.whyLen += keep;
+      if (dl.whyLen == (int)sizeof(dl.why)) downloadEnd(nullptr);
     } else {
       memcpy(dl.pending, buf, n);
       dl.pendingLen = n;
     }
   } else if (n == 0) {
     if (!dl.headDone) return downloadEnd("no response");
+    if (dl.discard) return downloadEnd(nullptr);  // the explanation is best effort
     downloadEnd(dl.length >= 0 && dl.sent != dl.length ? "short" : nullptr);
+  } else if (dl.discard && dl.headDone && dl.length >= 0 && dl.whyLen >= dl.length) {
+    downloadEnd(nullptr);  // the whole (short) explanation is in
   }
 }
 
