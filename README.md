@@ -28,7 +28,7 @@ every attempt to its SD card.
 - Logs each event as one JSON line: time, source, port, traps hit, request, user
   agent, captured credentials.
 - Rotates which ports are open, and keeps a port open while it is being attacked.
-- Traps are data on the SD card, not firmware: new ones are a file copy away.
+- Traps are data on the SD card, not firmware; new ones arrive online, signed.
 
 It only listens and answers. It never scans, attacks or calls anyone back.
 
@@ -60,8 +60,13 @@ You need a microSD card (FAT32), the Wio Terminal, and a Linux machine for now.
 4. **Watch.** The screen shows the goose's IP address. Try
    `curl http://<ip>/.env` from another machine.
 
-Later trap updates go over USB without removing the card:
-`python3 tools/sdpush.py sdcard/cves/bundle.jsonl:/cves/bundle.jsonl`.
+New traps arrive by themselves: once a day the goose checks this repository and
+installs a new trap bundle only if it carries a valid signature from the maintainer's
+key, which is compiled into the firmware. They can also be pushed over USB without
+removing the card: `python3 tools/sdpush.py sdcard/cves/bundle.jsonl:/cves/bundle.jsonl`.
+
+If you fork watchgoose, create your own key (`python3 tools/sign_traps.py --init`),
+point `update_url` in `config/honeypot.json` at your fork, and sign what you publish.
 
 ## Repository
 
@@ -83,6 +88,8 @@ How it works, the trap format and what we learned about the hardware:
   [projectdiscovery/nuclei-templates](https://github.com/projectdiscovery/nuclei-templates)
   (MIT License, Copyright (c) 2025 ProjectDiscovery, Inc.; full text in
   [docs/licenses/nuclei-templates.md](docs/licenses/nuclei-templates.md)).
+- Signatures are checked with [Monocypher](https://monocypher.org) (BSD-2-Clause or
+  CC0; [docs/licenses/monocypher.md](docs/licenses/monocypher.md)).
 - The list of exploited vulnerabilities comes from CISA's
   [Known Exploited Vulnerabilities catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog).
 

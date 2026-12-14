@@ -92,3 +92,22 @@ long net_ntp(const uint8_t server[4]) {
   lwip_close(s);
   return epoch;
 }
+
+int net_connect(const uint8_t ip[4], int port) {
+  const int s = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s < 0) return -1;
+  struct sockaddr_in addr;
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  memcpy(&addr.sin_addr.s_addr, ip, 4);
+  int timeout = 5000;  // connect and send
+  lwip_setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  if (lwip_connect(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    lwip_close(s);
+    return -1;
+  }
+  timeout = 50;  // reads poll: never stall the decoys
+  lwip_setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  return s;
+}

@@ -13,6 +13,8 @@
 
 #include "text.h"
 #include "traps.h"
+#include "update.h"
+#include "update_key.h"
 
 static_assert(SERIAL_BUFFER_SIZE >= 2048, "build with boards/wio/flash.sh (bigger serial buffer)");
 
@@ -49,6 +51,10 @@ static unsigned long holdMs = 10UL * 60 * 1000;
 // Screen clock only; logs are always UTC. "timezone" (POSIX TZ, with summer-time
 // rules) wins over a fixed "utc_offset_minutes".
 static long utcOffset = 0;  // seconds
+// Where signed trap updates are published (update.json, update.sig, bundle.jsonl).
+static char updateUrl[160] =
+    "https://raw.githubusercontent.com/codemonkeybr/watchgoose/main/sdcard/cves/";
+static unsigned long updateEveryMs = 24UL * 3600 * 1000;  // 0: never
 static bool localZone = false;
 
 static void readPorts(JsonArray list, int *out, int &n, int max) {
@@ -70,7 +76,7 @@ static void loadConfig() {
   }
   if (f) f.close();
   // Optional: {"fixed":[80,23,22],"rotate":[...],"rotate_minutes":30,
-  //            "timezone":"CST6"}
+  //            "timezone":"CST6", "update_url":"https://...", "update_hours":24}
   f = SD.open("/config/honeypot.json", FILE_READ);
   if (f && !deserializeJson(doc, f)) {
     readPorts(doc["fixed"], fixedPorts, nFixed, 3);
@@ -78,6 +84,8 @@ static void loadConfig() {
     rotateMs = (doc["rotate_minutes"] | 10) * 60000UL;
     holdMs = (doc["hold_minutes"] | 10) * 60000UL;
     utcOffset = (doc["utc_offset_minutes"] | 0) * 60L;
+    if (doc["update_url"].is<const char *>()) strlcpy(updateUrl, doc["update_url"], sizeof(updateUrl));
+    updateEveryMs = (doc["update_hours"] | 24) * 3600000UL;
     const char *zone = doc["timezone"];  // e.g. "CST6": UTC-6 all year
     if (zone && *zone) {
       setenv("TZ", zone, 1);
@@ -399,6 +407,214 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
   drawStatus();
 }
 
+// ---- online trap updates ------------------------------------------------------
+// Every update_hours (first one a minute after joining, or now with !update): fetch
+// update.json and update.sig, check the signature against UPDATE_KEY and the version
+// against the installed one, then stream the bundle to <bundle>.part while hashing
+// it, and swap it in only if size and SHA-512 match. See core/src/update.h.
+
+enum UpdateStage : uint8_t { UP_IDLE, UP_META, UP_SIG, UP_BUNDLE };
+
+static struct {
+  UpdateStage stage;
+  int id;
+  Url url;
+  char meta[1024];
+  int metaLen;
+  uint8_t sig[64];
+  int sigLen;
+  UpdateInfo info;
+  BundleHash hash;
+  uint32_t got;
+  unsigned long last;
+  char dir[16];
+} up;
+static File upPart;
+static int nextDownloadId = 1;
+static uint32_t installedVersion = 0;
+static unsigned long nextUpdateAt = 0;  // 0: not scheduled
+
+static void cardPath(char *out, size_t size, const char *name, const char *suffix = "") {
+  snprintf(out, size, "%s/%s%s", up.dir, name, suffix);
+}
+
+static uint32_t readInstalledVersion() {
+  char path[48];
+  snprintf(path, sizeof(path), "%s/update.json", trapsDir()[0] ? trapsDir() : "/cves");
+  File f = SD.open(path, FILE_READ);
+  if (!f) return 0;
+  char buf[512];
+  const int n = f.read(buf, sizeof(buf));
+  f.close();
+  UpdateInfo info;
+  return n > 0 && updateParse(buf, n, info) ? info.version : 0;
+}
+
+static void updateRequest(const char *name) {
+  up.id = nextDownloadId++;
+  up.last = millis();
+  char body[240];
+  snprintf(body, sizeof(body), "GET,%d,%d,%d,%s,%s%s", up.id, up.url.tls ? 1 : 0, up.url.port,
+           up.url.host, up.url.path, name);
+  sendRow(body);
+}
+
+static void updateFinish(const char *result, uint16_t color) {
+  if (upPart) upPart.close();
+  if (up.stage == UP_BUNDLE) {  // rejected or failed download: never leave it behind
+    char part[64];
+    cardPath(part, sizeof(part), up.info.bundle, ".part");
+    SD.remove(part);
+  }
+  JsonDocument ev;
+  stamp(ev);
+  ev["event"] = "update";
+  ev["result"] = result;
+  ev["installed"] = installedVersion;
+  if (up.info.version) ev["offered"] = up.info.version;
+  logEvent(ev);
+  char line[60];
+  snprintf(line, sizeof(line), "traps update: %s", result);
+  pushRecent(line, color);
+  up.stage = UP_IDLE;
+  nextUpdateAt = updateEveryMs ? millis() + updateEveryMs : 0;
+}
+
+static void updateStart() {
+  memset(up.meta, 0, sizeof(up.meta));
+  up.metaLen = up.sigLen = 0;
+  up.got = 0;
+  memset(&up.info, 0, sizeof(up.info));
+  strlcpy(up.dir, trapsDir()[0] ? trapsDir() : "/cves", sizeof(up.dir));
+  bool keySet = false;
+  for (uint8_t b : UPDATE_KEY) keySet |= b != 0;
+  if (!keySet) return updateFinish("off, no signing key in firmware", TFT_DARKGREY);
+  if (!parseUrl(updateUrl, up.url)) return updateFinish("bad update_url", TFT_ORANGE);
+  up.stage = UP_META;
+  updateRequest("update.json");
+}
+
+static void updateInstall() {
+  char bundle[48], part[56], prev[56], path[48];
+  cardPath(bundle, sizeof(bundle), up.info.bundle);
+  cardPath(part, sizeof(part), up.info.bundle, ".part");
+  cardPath(prev, sizeof(prev), up.info.bundle, ".prev");
+  SD.remove(prev);
+  if (SD.exists(bundle) && !SD.rename(bundle, prev)) return updateFinish("failed: keep old", TFT_ORANGE);
+  if (!SD.rename(part, bundle)) {
+    SD.rename(prev, bundle);  // put the old one back
+    return updateFinish("failed: swap", TFT_ORANGE);
+  }
+  // Keep the signed description of what is installed, for the next version check.
+  cardPath(path, sizeof(path), "update.json");
+  SD.remove(path);
+  File f = SD.open(path, FILE_WRITE);
+  if (f) {
+    f.write((const uint8_t *)up.meta, up.metaLen);
+    f.close();
+  }
+  cardPath(path, sizeof(path), "update.sig");
+  SD.remove(path);
+  f = SD.open(path, FILE_WRITE);
+  if (f) {
+    f.write(up.sig, 64);
+    f.close();
+  }
+  installedVersion = up.info.version;
+  trapsLoad(loadingProgress);
+  drawHeader();
+  char result[48];
+  snprintf(result, sizeof(result), "installed v%lu, %d traps", (unsigned long)installedVersion,
+           trapsCount());
+  updateFinish(result, TFT_GREEN);
+}
+
+static void updateDone() {
+  if (up.stage == UP_META) {
+    up.stage = UP_SIG;
+    updateRequest("update.sig");
+  } else if (up.stage == UP_SIG) {
+    if (up.sigLen != 64) return updateFinish("failed: no signature", TFT_ORANGE);
+    const UpdateResult r = updateCheck(up.meta, up.metaLen, up.sig, UPDATE_KEY, up.info);
+    if (r == UPDATE_BAD_SIGNATURE) return updateFinish("REJECTED: bad signature", TFT_RED);
+    if (r != UPDATE_OK) return updateFinish("REJECTED: bad update.json", TFT_RED);
+    if (strcmp(up.info.bundle, "bundle.jsonl")) return updateFinish("REJECTED: bundle name", TFT_RED);
+    if (up.info.version <= installedVersion) return updateFinish("up to date", TFT_DARKGREY);
+    char part[56];
+    SD.mkdir(up.dir);
+    cardPath(part, sizeof(part), up.info.bundle, ".part");
+    SD.remove(part);
+    upPart = SD.open(part, FILE_WRITE);
+    if (!upPart) return updateFinish("failed: SD card", TFT_ORANGE);
+    hashStart(up.hash);
+    up.stage = UP_BUNDLE;
+    updateRequest(up.info.bundle);
+  } else if (up.stage == UP_BUNDLE) {
+    upPart.close();
+    uint8_t digest[64];
+    hashFinish(up.hash, digest);
+    if (up.got != up.info.size || memcmp(digest, up.info.sha512, 64))
+      return updateFinish("REJECTED: bundle does not match", TFT_RED);
+    updateInstall();
+  }
+}
+
+// $HEAD / $DATA / $DONE / $FAIL for the current download.
+static void updateRow(const char *type, char **fields, int n) {
+  if (up.stage == UP_IDLE || n < 2 || atoi(fields[1]) != up.id) return;
+  up.last = millis();
+  if (!strcmp(type, "HEAD") && n > 3) {
+    const int status = atoi(fields[2]);
+    const long length = atol(fields[3]);
+    if (status != 200) {
+      char result[40];
+      snprintf(result, sizeof(result), "failed: HTTP %d", status);
+      sendRow(("ABORT," + String(up.id)).c_str());
+      return updateFinish(result, TFT_ORANGE);
+    }
+    if (up.stage == UP_BUNDLE && length >= 0 && (uint32_t)length != up.info.size) {
+      sendRow(("ABORT," + String(up.id)).c_str());
+      return updateFinish("REJECTED: wrong size", TFT_RED);
+    }
+  } else if (!strcmp(type, "DATA") && n > 2) {
+    char buf[256];
+    const int len = hexDecode(fields[2], buf, sizeof(buf));
+    if (up.stage == UP_META) {
+      if (up.metaLen + len >= (int)sizeof(up.meta)) {
+        sendRow(("ABORT," + String(up.id)).c_str());
+        return updateFinish("REJECTED: update.json too big", TFT_RED);
+      }
+      memcpy(up.meta + up.metaLen, buf, len);
+      up.metaLen += len;
+    } else if (up.stage == UP_SIG) {
+      const int room = 64 - up.sigLen;
+      if (len > room) {
+        sendRow(("ABORT," + String(up.id)).c_str());
+        return updateFinish("REJECTED: signature too big", TFT_RED);
+      }
+      memcpy(up.sig + up.sigLen, buf, len);
+      up.sigLen += len;
+    } else if (up.stage == UP_BUNDLE) {
+      if (up.got + len > up.info.size || (int)upPart.write((const uint8_t *)buf, len) != len) {
+        sendRow(("ABORT," + String(up.id)).c_str());
+        return updateFinish(up.got + len > up.info.size ? "REJECTED: bundle too big" : "failed: SD write",
+                            up.got + len > up.info.size ? TFT_RED : TFT_ORANGE);
+      }
+      hashAdd(up.hash, (const uint8_t *)buf, len);
+      up.got += len;
+    }
+    char ack[16];
+    snprintf(ack, sizeof(ack), "ACK,%d", up.id);
+    sendRow(ack);
+  } else if (!strcmp(type, "DONE")) {
+    updateDone();
+  } else if (!strcmp(type, "FAIL")) {
+    char result[48];
+    snprintf(result, sizeof(result), "failed: %s", n > 2 ? fields[2] : "?");
+    updateFinish(result, TFT_ORANGE);
+  }
+}
+
 static void handleRow(char *row) {
   char *fields[8] = {};
   const int n = splitRow(row, fields, 8);
@@ -427,6 +643,7 @@ static void handleRow(char *row) {
       joined = true;
       lastRotate = millis();
       sendPorts();
+      if (!nextUpdateAt && updateEveryMs) nextUpdateAt = millis() + 60000;
       JsonDocument ev;
       stamp(ev);
       ev["event"] = "joined";
@@ -444,6 +661,10 @@ static void handleRow(char *row) {
     }
   } else if (!strcmp(type, "REQ") && n > 4) {
     handleRequest(atoi(fields[1]), atoi(fields[2]), fields[3], atoi(fields[4]), n > 5 ? fields[5] : "");
+  } else if (!strcmp(type, "HEAD") || !strcmp(type, "DATA") || !strcmp(type, "DONE") ||
+             !strcmp(type, "FAIL")) {
+    updateRow(type, fields, n);
+    return;  // a download is many rows: no redraw for each
   } else if (!strcmp(type, "BUSY") && n > 2) {
     dropped++;
     if (atoi(fields[1]) == rotatingPort()) lastRotatingHit = millis();
@@ -522,6 +743,8 @@ void setup() {
   ev["trap_dir"] = trapsDir();
   if (trapsBundleInfo()[0]) ev["bundle"] = trapsBundleInfo();
   ev["trap_ram"] = (int)trapsMemory();
+  installedVersion = readInstalledVersion();
+  ev["traps_version"] = installedVersion;
   logEvent(ev);
 
   RTL8720D.begin(115200);
@@ -535,7 +758,7 @@ void setup() {
 //   !data <hex>               append bytes; answers "#OK <total>"
 //   !end                      close; answers "#DONE <bytes> <crc32 hex>", then renames
 //                             <file>.part to <file> (replacing it)
-//   !mkdir <dir>   !rm <file>   !rotate [port]
+//   !mkdir <dir>   !rm <file>   !rotate [port]   !update   !reboot
 // tools/sdpush.py drives !put/!data/!end from the PC.
 static File upload;
 static char uploadPath[64];
@@ -580,6 +803,16 @@ static bool uploadCommand(const char *cmd, char *arg) {
     const bool renamed = SD.rename(part, uploadPath);
     Serial.printf("#DONE %lu %08lx%s\r\n", (unsigned long)uploadBytes, (unsigned long)uploadCrc,
                   renamed ? "" : " (rename failed)");
+  } else if (!strcmp(cmd, "reboot")) {  // !reboot: restart both chips (reloads the config)
+    Serial.println("#OK");
+    Serial.flush();
+    delay(100);
+    NVIC_SystemReset();
+  } else if (!strcmp(cmd, "update")) {  // !update: check for new traps now
+    if (!joined) { Serial.println("#ERR not on Wi-Fi"); return true; }
+    if (up.stage != UP_IDLE) { Serial.println("#ERR already updating"); return true; }
+    nextUpdateAt = millis();
+    Serial.println("#OK");
   } else if (!strcmp(cmd, "rotate")) {  // !rotate [port]: change the rotating port now
     if (!joined || !nRotate) { Serial.println("#ERR not on Wi-Fi"); return true; }
     int next = (rotateIndex + 1) % nRotate;
@@ -680,6 +913,16 @@ void loop() {
     ev["event"] = "ports";
     ev["ports"] = portText;
     logEvent(ev);
+  }
+  if (joined && up.stage == UP_IDLE && nextUpdateAt && (long)(millis() - nextUpdateAt) >= 0) {
+    nextUpdateAt = 0;
+    updateStart();
+  }
+  if (up.stage != UP_IDLE && millis() - up.last > 60000) {
+    char abort[16];
+    snprintf(abort, sizeof(abort), "ABORT,%d", up.id);
+    sendRow(abort);
+    updateFinish("failed: stalled", TFT_ORANGE);
   }
   static unsigned long lastTick = 0;
   if (millis() - lastTick > 30000) {

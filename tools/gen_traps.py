@@ -18,6 +18,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 
 import yaml
 
@@ -195,6 +196,27 @@ def drop_shared(made, skipped):
         t["confidence"] = "high" if strong else "low"
 
 
+def publish_update(bundle):
+    """Writes update.json, what devices fetch to decide whether to download the bundle.
+
+    The version only changes when the bundle does: YYYYMMDDNN, always above the last
+    one. A changed update.json invalidates update.sig, which is then removed: run
+    tools/sign_traps.py to publish (devices ignore an unsigned update).
+    """
+    path = TRAPS / "update.json"
+    sha = hashlib.sha512(bundle).hexdigest()
+    old = json.loads(path.read_text()) if path.exists() else {}
+    if old.get("sha512") == sha:
+        return
+    today = int(time.strftime("%Y%m%d", time.gmtime())) * 100
+    version = max(today, old.get("version", 0) + 1)
+    path.write_text(json.dumps({"format": 1, "version": version, "bundle": "bundle.jsonl",
+                                "size": len(bundle), "sha512": sha},
+                               sort_keys=True, separators=(",", ":")) + "\n")
+    (TRAPS / "update.sig").unlink(missing_ok=True)
+    print(f"update.json: version {version}. Sign it to publish: python3 tools/sign_traps.py")
+
+
 def write_json(path, data):
     # One line per file: the device parses it with little RAM.
     text = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
@@ -234,7 +256,7 @@ def main():
 
     files = {}
     for old in TRAPS.glob("*.json"):
-        if old.name == "manifest.json":
+        if old.name in ("manifest.json", "update.json"):  # not traps
             continue
         data = json.loads(old.read_text())
         if data.get("source") == "manual":
@@ -252,6 +274,8 @@ def main():
     bundle = "\n".join(lines) + "\n"
     if not (TRAPS / "bundle.jsonl").exists() or (TRAPS / "bundle.jsonl").read_text() != bundle:
         (TRAPS / "bundle.jsonl").write_text(bundle)
+
+    publish_update(bundle.encode())
 
     index_bytes = sum(len(c["contains"]) + 8 for t in made.values() for a in t["match"] for c in a["all"])
     write_json(TRAPS / "manifest.json", {

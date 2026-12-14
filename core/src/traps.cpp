@@ -220,7 +220,8 @@ void loadFiles(const char *path, bool inbox, void (*progress)(int loaded)) {
     const char *name = strrchr(f.name(), '/');
     name = name ? name + 1 : f.name();
     const int n = strlen(name);
-    if (!f.isDirectory() && n > 5 && !strcmp(name + n - 5, ".json") && strcmp(name, "manifest.json")) {
+    if (!f.isDirectory() && n > 5 && !strcmp(name + n - 5, ".json") && strcmp(name, "manifest.json") &&
+        strcmp(name, "update.json")) {
       JsonDocument doc;
       if (!deserializeJson(doc, f, DeserializationOption::Filter(filter))) add(doc, IN_FILE, inbox);
       if (progress && nTraps % 25 == 0) progress(nTraps);

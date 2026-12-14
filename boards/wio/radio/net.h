@@ -13,6 +13,7 @@ int net_recv(int sock, uint8_t *buf, int size);  // >0 bytes, 0 closed, <0 nothi
 int net_send(int sock, const uint8_t *buf, int size);
 void net_close(int sock);
 long net_ntp(const uint8_t server[4]);         // seconds since 1970, or 0
+int net_connect(const uint8_t ip[4], int port);  // outgoing TCP socket, or -1
 
 #ifdef __cplusplus
 }

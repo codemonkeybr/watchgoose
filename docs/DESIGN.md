@@ -59,6 +59,12 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
 
 ### Device findings
 
+- Realtek's 3.1.9 core has two TLS bugs that hang the whole radio:
+  `SSLDrv::setSockRecvTimeout` calls itself, and the TLS connect sets no socket
+  timeouts, so a silent server stalls the handshake forever. Its `WiFiClient` also
+  misreports a connection as closed. `patch-realtek-core.sh` fixes the first two; plain
+  HTTP downloads use our own lwIP socket (`radio/net.c`). Response headers are parsed
+  line by line (GitHub's exceed 768 bytes).
 - The radio is built with Realtek's own AmebaD core 3.1.9 (board "Ai-Thinker BW16",
   the same RTL8720DN), not the 3.0.5 in Seeed's index: newer Wi-Fi driver, lwIP and
   TLS. With it the Wio no longer gets dropped by the router after joining, and
@@ -100,6 +106,9 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
                        the ~1 minute that opening every file takes on FAT)
 /cves/inbox/*.json     extra traps dropped on the card by hand; loaded on boot
 /cves/manifest.json    version, source versions, sha256 of the bundle and every file
+/cves/update.json      what is installed, as published and signed (see Updating traps)
+/cves/update.sig       its Ed25519 signature
+/cves/bundle.jsonl.prev the bundle before the last online update
 /logs/YYYY-MM-DD.jsonl one event per line (UTC); /logs/undated.jsonl before NTP
 ```
 
@@ -141,14 +150,40 @@ the persona they show, not what is detected.
 
 ## Updating traps
 
-1. `python3 -I tools/gen_traps.py --fetch`, review `docs/traps-report.md`, add or fix
-   manual traps, run `tests/run.sh`, commit.
-2. Put `sdcard/cves/bundle.jsonl` and `manifest.json` on the card: `tools/sdpush.py`
-   over USB (CRC-checked; loads on next boot) or by hand. Planned: the device fetches
-   `cves/manifest.json` from the repository and downloads a changed bundle.
+Publishing is a push to `main`:
 
-Only the maintainer commits traps: whoever controls the repository controls what the
-device answers on the network.
+1. `python3 -I tools/gen_traps.py --fetch`, review `docs/traps-report.md`, add or fix
+   manual traps, run `tests/run.sh`. When the bundle changed, the generator writes a
+   new `sdcard/cves/update.json` (version `YYYYMMDDNN`, always growing; bundle size and
+   SHA-512) and removes the old `update.sig`.
+2. `python3 tools/sign_traps.py`: signs `update.json` with the maintainer's Ed25519
+   key (`~/.config/watchgoose/signing.key`, passphrase-protected, never in git) and
+   checks the signature against the public key in `core/src/update_key.h`.
+3. Commit and push. A push that does not change `update.json` and `update.sig`
+   publishes nothing.
+
+Every device checks once a day (`update_hours` in `/config/honeypot.json`; the first
+check a minute after joining Wi-Fi; `!update` over USB at once). It downloads
+`update.json` and `update.sig` from `update_url` (default: this repository's
+`sdcard/cves/` on raw.githubusercontent.com) and installs only if:
+
+- the signature is valid for `UPDATE_KEY`, compiled into the firmware;
+- the version is above the installed one (no rollback to an older signed bundle);
+- the bundle, streamed to `bundle.jsonl.part`, has exactly the signed size and SHA-512.
+
+Then the old bundle becomes `bundle.jsonl.prev`, the new one `bundle.jsonl`, the signed
+`update.json` and `update.sig` are kept as the record of what is installed, and the
+traps reload without a reboot. Any failure deletes the `.part` and changes nothing.
+Every check is logged (`"event":"update"`) and shown on screen.
+
+The signature is what makes an update trustworthy, not HTTPS: the radio does not pin
+GitHub's certificate (a CA change would silently stop every update, and the traps are
+public anyway). Someone who controls the repository, the network or the DNS still
+cannot make a device install anything without the private key. A fork points
+`update_url` at its own repository and compiles in its own public key.
+
+Without a key in the firmware (`update_key.h` all zeros), online updates are off; the
+card can still be updated over USB with `tools/sdpush.py`.
 
 ## Roadmap
 
@@ -182,6 +217,6 @@ none:
   binary libraries in the AmebaD core: 3.1.9 from Realtek's own index (Seeed's stops
   at 3.0.5). Fixes never arrive automatically: rebuild and reflash.
 - **Trap updates.** Whoever controls the trap files controls what the device answers.
-  Online updates must use HTTPS with certificate validation and a signed bundle.
+  Bundles are signed (Ed25519, Monocypher on the device); see Updating traps.
 - **Physical access.** The Wi-Fi password is plain text on the SD card, and the USB
   `!` commands can write any file on it.

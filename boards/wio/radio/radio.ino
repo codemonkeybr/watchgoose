@@ -12,14 +12,27 @@
 //                                                 answer with $SEND/$CLOSE for this id
 //                  $BUSY,port,ip                  no free client slot: dropped
 //                  $ERR,text                      diagnostics (e.g. NTP)
+//                  $HEAD,id,status,length         download: response status, Content-Length
+//                                                 (-1 if none)
+//                  $DATA,id,hex                   download: up to 256 body bytes; send
+//                                                 the next chunk only after $ACK
+//                  $DONE,id,bytes                 download complete
+//                  $FAIL,id,reason                download failed
 //   main -> radio  $W,hex(ssid),hex(password)     credentials
 //                  $PORTS,p,p,...                 ports to listen on (at most 4)
 //                  $SEND,id,hex                   bytes for a waiting client
 //                  $CLOSE,id                      finish a waiting client
+//                  $GET,id,tls,port,host,path     download a file (tls: 1 = HTTPS); one
+//                                                 at a time. The certificate is not
+//                                                 checked: what is downloaded is signed
+//                  $ACK,id                        ready for the next $DATA chunk
+//                  $ABORT,id                      stop a download
 //
 // The network stack allows 8 sockets: 4 listeners leave room for 3 clients and NTP.
 // Realtek's printf rejects %lu and %u: format everything with %d.
 #include <WiFi.h>
+
+#include <WiFiSSLClient.h>
 
 #include "net.h"
 #include "radio.h"
@@ -302,6 +315,173 @@ static void checkTimeouts() {
   }
 }
 
+// ---- downloads (trap updates) ------------------------------------------------
+
+static const unsigned long DOWNLOAD_IDLE_MS = 20000;   // no byte or no $ACK this long
+static const unsigned long DOWNLOAD_MAX_MS = 300000;
+
+static WiFiSSLClient tlsClient;
+static char downloadHost[64];  // the TLS client keeps a pointer to it (SNI)
+
+static struct {
+  bool active;
+  int id;
+  bool tls;
+  int sock;            // plain HTTP: our own lwIP socket
+  bool headDone;
+  int status;          // from the status line; 0 until it is read
+  char line[160];      // header line being read; longer lines are cut (ignored)
+  int lineLen;
+  uint8_t pending[256];  // body bytes waiting for the next $DATA row
+  int pendingLen;
+  bool waitAck;
+  long length, sent;
+  unsigned long started, last;
+} dl;
+
+static void downloadEnd(const char *failure) {
+  if (failure) {
+    Row r("FAIL");
+    r.field(dl.id);
+    r.field(failure);
+  } else {
+    Row r("DONE");
+    r.field(dl.id);
+    r.field((int)dl.sent);
+  }
+  if (dl.tls) tlsClient.stop();
+  else if (dl.sock >= 0) net_close(dl.sock);
+  dl.active = false;
+  dl.sock = -1;
+}
+
+static void downloadSend(const char *text) {
+  if (dl.tls) {
+    tlsClient.write((const uint8_t *)text, strlen(text));
+    return;
+  }
+  else net_send(dl.sock, (const uint8_t *)text, strlen(text));
+}
+
+// >0 bytes read, 0 connection closed, -1 nothing yet.
+static int downloadRead(uint8_t *buf, int size) {
+  if (dl.tls) {
+    if (tlsClient.available()) {
+      const int n = tlsClient.read(buf, size);
+      if (n > 0) return n;
+    }
+    return tlsClient.connected() ? -1 : 0;
+  }
+  return net_recv(dl.sock, buf, size);
+}
+
+static void downloadStart(int id, bool tls, int port, const char *host, const char *path) {
+  if (dl.active) {
+    Row r("FAIL");
+    r.field(id);
+    r.field("busy");
+    return;
+  }
+  memset(&dl, 0, sizeof(dl));
+  dl.active = true;
+  dl.id = id;
+  dl.tls = tls;
+  dl.sock = -1;
+  dl.length = -1;
+  dl.started = dl.last = millis();
+  strncpy(downloadHost, host, sizeof(downloadHost) - 1);
+  downloadHost[sizeof(downloadHost) - 1] = 0;
+  // Blocks for the TCP and TLS handshakes (a second or two); decoys wait meanwhile.
+  if (tls) {
+    // The handshake is bounded by the core patch (boards/wio/patch-realtek-core.sh):
+    // 3 s per read, 30 s per write.
+    if (!tlsClient.connect(downloadHost, port)) return downloadEnd("connect");
+    tlsClient.setRecvTimeout(50);  // then poll: never stall the decoys
+  } else {
+    IPAddress ip;
+    if (WiFi.hostByName(downloadHost, ip) != 1) return downloadEnd("dns");
+    const uint8_t a[4] = {ip[0], ip[1], ip[2], ip[3]};
+    dl.sock = net_connect(a, port);
+    if (dl.sock < 0) return downloadEnd("connect");
+  }
+  // HTTP/1.0: the server must not use chunked encoding.
+  downloadSend("GET ");
+  downloadSend(path);
+  downloadSend(" HTTP/1.0\r\nHost: ");
+  downloadSend(downloadHost);
+  downloadSend("\r\nUser-Agent: watchgoose\r\nConnection: close\r\n\r\n");
+}
+
+// Reads the status line and headers line by line, keeping only the status and the
+// Content-Length, so headers of any size work. Body bytes that came with them go to
+// pending.
+static bool startsWithNocase(const char *text, const char *prefix) {
+  for (; *prefix; text++, prefix++)
+    if (tolower((unsigned char)*text) != *prefix) return false;
+  return true;
+}
+
+static void headLine() {
+  dl.line[dl.lineLen] = 0;
+  if (!dl.status) {
+    const char *space = strchr(dl.line, ' ');
+    if (strncmp(dl.line, "HTTP/", 5) || !space) return downloadEnd("not http");
+    dl.status = atoi(space + 1);
+  } else if (!dl.lineLen) {
+    dl.headDone = true;
+    Row r("HEAD");
+    r.field(dl.id);
+    r.field(dl.status);
+    r.field((int)dl.length);
+  } else if (startsWithNocase(dl.line, "content-length:")) {
+    dl.length = atol(dl.line + 15);
+  }
+  dl.lineLen = 0;
+}
+
+static void parseHead(const uint8_t *buf, int n) {
+  for (int i = 0; i < n && dl.active; i++) {
+    if (dl.headDone) {
+      dl.pending[dl.pendingLen++] = buf[i];  // n <= sizeof(pending)
+    } else if (buf[i] == '\n') {
+      headLine();
+    } else if (buf[i] != '\r' && dl.lineLen < (int)sizeof(dl.line) - 1) {
+      dl.line[dl.lineLen++] = (char)buf[i];
+    }
+  }
+}
+
+static void downloadPump() {
+  if (!dl.active) return;
+  const unsigned long now = millis();
+  if (now - dl.last > DOWNLOAD_IDLE_MS || now - dl.started > DOWNLOAD_MAX_MS) return downloadEnd("timeout");
+  if (dl.waitAck) return;
+  if (dl.pendingLen) {  // one chunk per $ACK
+    dl.sent += dl.pendingLen;
+    Row r("DATA");
+    r.field(dl.id);
+    r.hex(dl.pending, dl.pendingLen);
+    dl.pendingLen = 0;
+    dl.waitAck = true;
+    return;
+  }
+  if (dl.headDone && dl.length >= 0 && dl.sent >= dl.length) return downloadEnd(nullptr);
+  uint8_t buf[256];
+  const int n = downloadRead(buf, sizeof(buf));
+  if (n > 0) {
+    dl.last = now;
+    if (!dl.headDone) {
+      parseHead(buf, n);
+    } else {
+      memcpy(dl.pending, buf, n);
+      dl.pendingLen = n;
+    }
+  } else if (n == 0) {
+    if (!dl.headDone) return downloadEnd("no response");
+    downloadEnd(dl.length >= 0 && dl.sent != dl.length ? "short" : nullptr);
+  }
+}
+
 // ---- commands from main ----------------------------------------------------
 
 static Conn *byId(int id) {
@@ -337,6 +517,7 @@ static void lost() {
     ports[i] = 0;  // main sends $PORTS again after the rejoin
   }
   Row("WIFI").field("lost");
+  if (dl.active) downloadEnd("wifi lost");
 }
 
 static void command(char *line) {
@@ -370,6 +551,18 @@ static void command(char *line) {
     const int n = unhex(comma + 1, out, sizeof(out));
     net_send(c->sock, out, n);
     c->asked = millis();
+  } else if (!strcmp(type, "GET") && rest) {
+    char *f[5];
+    int n = 0;
+    for (char *tok = strtok(rest, ","); tok && n < 5; tok = strtok(nullptr, ",")) f[n++] = tok;
+    if (n == 5) downloadStart(atoi(f[0]), atoi(f[1]) == 1, atoi(f[2]), f[3], f[4]);
+  } else if (!strcmp(type, "ACK") && rest) {
+    if (dl.active && dl.id == atoi(rest)) {
+      dl.waitAck = false;
+      dl.last = millis();
+    }
+  } else if (!strcmp(type, "ABORT") && rest) {
+    if (dl.active && dl.id == atoi(rest)) downloadEnd("aborted");
   } else if (!strcmp(type, "CLOSE") && rest) {
     Conn *c = byId(atoi(rest));
     if (c) finish(*c, false);
@@ -472,4 +665,5 @@ void loop() {
   }
   checkTimeouts();
   retryListeners();
+  downloadPump();
 }
