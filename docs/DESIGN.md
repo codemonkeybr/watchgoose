@@ -16,9 +16,14 @@ ui/            the screens, for any 320x240 TFT_eSPI board (Arduino library); in
                arrives as abstract actions (Wio buttons, CYD touch)
 core/          board-independent logic (Arduino library, added with --library):
                traps.* (loading, matching), text.* (rows, hex, logs, HTTP replies)
-boards/wio/    Wio Terminal: main/ (SAMD51), radio/ (RTL8720DN), flash.sh
+boards/wio/    Wio Terminal: main/ (SAMD51), radio/ (RTL8720DN), build.sh (into dist/),
+               flash.sh (build + flash), patch-realtek-core.sh
 sdcard/        what goes on the SD card
-tools/         gen_traps.py (trap generator), sdpush.py (upload over USB)
+tools/         gen_traps.py (trap generator), sign_traps.py, sdpush.py (upload over
+               USB), screenshot.py, make_ca_roots.sh, setup-toolchain.sh (pinned
+               toolchain, also used by CI)
+.github/       CI: tests, fuzzing and firmware build on every push; a v* tag
+               publishes a release with the firmware and the SD card files
 tests/         run.sh: the trap matcher built for the PC against sdcard/cves;
                fuzz/: fuzzing of everything that reads outside data
 docs/          this file, traps-report.md (last generator run)

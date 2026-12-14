@@ -55,21 +55,18 @@ HTTPS with the server's certificate checked.
 
 You need a microSD card (FAT32), the Wio Terminal, and a Linux machine for now.
 
-1. **Toolchain.** Install arduino-cli 1.x with the core `Seeeduino:samd@1.8.6`
-   (index `https://files.seeedstudio.com/arduino/package_seeeduino_boards_index.json`)
-   and the libraries `Seeed Arduino FS` and `ArduinoJson`; in a second arduino-cli
-   data folder, `realtek:AmebaD@3.1.9` (index
-   `https://github.com/ambiot/ambd_arduino/raw/master/Arduino_package/package_realtek_amebad_index.json`).
-   Clone https://github.com/Seeed-Studio/ambd_flash_tool with a Python venv holding
-   `pyserial click colorama`. `boards/wio/flash.sh` expects all of it in
-   `../.toolchain` (`data/`, `data-realtek/`; or set `TOOLCHAIN`, `REALTEK_DATA`).
+1. **Toolchain.** `tools/setup-toolchain.sh --flash-tools` installs arduino-cli, both
+   board cores (Seeed SAMD for the main chip, Realtek AmebaD for the Wi-Fi chip), the
+   libraries and Seeed's flash tool into `../.toolchain` (or `$TOOLCHAIN`), about
+   1.5 GB. Or skip building: download the firmware from the latest release.
 2. **SD card.** Copy `sdcard/config/` and `sdcard/cves/bundle.jsonl` +
    `manifest.json` to the card. Create `config/wifi.json` from `wifi.example.json`
    with your network's name and password. Set your time zone in
    `config/honeypot.json` (POSIX TZ string, e.g. `"CST6"`). Optionally create
    `config/alerts.json` from `alerts.example.json`.
 3. **Flash.** Connect the Wio by USB and run `boards/wio/flash.sh`. This replaces
-   the Wi-Fi chip's factory firmware and the main sketch.
+   the Wi-Fi chip's factory firmware and the main sketch. (`boards/wio/build.sh` only
+   builds, into `boards/wio/dist/`.)
 4. **Watch.** The screen shows the goose's IP address. Try
    `curl http://<ip>/.env` from another machine.
 
