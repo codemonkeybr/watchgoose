@@ -99,6 +99,7 @@ static void loadConfig() {
     }
   }
   if (f) f.close();
+  restoreState();  // after honeypot.json: it may change the rotating ports
 }
 
 // ---- time --------------------------------------------------------------------
@@ -126,6 +127,34 @@ static char ip[16] = "";
 static char portText[48] = "";
 static int events = 0, hitsTotal = 0, dropped = 0;
 static int rotateIndex = 0;
+
+// /state.json remembers which rotating port was open, so after a restart the goose
+// goes on with the next one instead of always starting from the first: every port
+// gets its turn even when the board is restarted often. Written on each rotation
+// (at most every few minutes); an unreadable file just means starting over.
+static const char *STATE_FILE = "/state.json";
+
+static void saveState() {
+  if (!sdOk) return;
+  JsonDocument doc;
+  doc["rotate_index"] = rotateIndex;
+  doc["rotate_port"] = nRotate ? rotatePorts[rotateIndex % nRotate] : 0;
+  File f = SD.open(STATE_FILE, FILE_WRITE);
+  if (!f) return;
+  serializeJson(doc, f);
+  f.close();
+}
+
+static void restoreState() {
+  if (!sdOk || !nRotate) return;
+  File f = SD.open(STATE_FILE, FILE_READ);
+  if (!f) return saveState();  // first boot: remember the start, so the next boot moves on
+  JsonDocument doc;
+  const bool ok = !deserializeJson(doc, f);
+  f.close();
+  if (ok && doc["rotate_index"].is<int>()) rotateIndex = ((doc["rotate_index"].as<int>() + 1) % nRotate + nRotate) % nRotate;
+  saveState();  // a restart loop still walks through the ports
+}
 static unsigned long lastRotate = 0;
 static unsigned long lastRotatingHit = 0;  // 0: no traffic since it opened
 
@@ -983,6 +1012,7 @@ static bool uploadCommand(const char *cmd, char *arg) {
     for (int i = 0; arg && i < nRotate; i++)
       if (rotatePorts[i] == atoi(arg)) next = i;
     rotateIndex = next;
+    saveState();
     lastRotate = millis();
     sendPorts();
     Serial.printf("#OK %d\r\n", rotatePorts[rotateIndex]);
@@ -1099,6 +1129,7 @@ void loop() {
   if (joined && nRotate && rotateMs && millis() - lastRotate >= rotateMs && !held()) {
     lastRotate = millis();
     rotateIndex = (rotateIndex + 1) % nRotate;
+    saveState();
     sendPorts();
     JsonDocument ev;
     stamp(ev);

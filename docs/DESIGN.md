@@ -142,6 +142,7 @@ key: together they let a test drive the screens without touching the board.
 /cves/update.sig       its Ed25519 signature
 /cves/bundle.jsonl.prev the bundle before the last online update
 /logs/YYYY-MM-DD.jsonl one event per line (UTC); /logs/undated.jsonl before NTP
+/state.json            which rotating port was open; after a restart the next one opens
 ```
 
 `sdcard/` mirrors the card. The per-trap files `sdcard/cves/CVE-*.json` and
