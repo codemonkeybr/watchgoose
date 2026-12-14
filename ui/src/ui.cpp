@@ -220,6 +220,8 @@ static uint16_t gooseColor(char c) {
     case 'D': return rgb(82, 62, 46);
     case 'L': return rgb(214, 200, 176);
     case 'E': return rgb(90, 90, 90);
+    case 'H': return rgb(236, 228, 212);
+    case 'S': return rgb(178, 160, 136);
     case 'O': return rgb(170, 30, 30);
     default: return 0;
   }
@@ -453,7 +455,7 @@ static void drawLastCapture() {
   // the screen bezel hides the first pixels: start 2 in
   if (tripped) drawSprite(ATTACK_UP, 2, y - 3, 2, BG);  // on guard until the breakers are reset
   else drawGoose(2, y - 2, 2, false, BG);
-  const int tx = tripped ? 86 : 76;
+  const int tx = tripped ? 90 : 76;
   useFont(1);
   text("LAST CAPTURE", tx, y + 2, DIM);
   char s[64];
@@ -713,7 +715,7 @@ static void drawAlarm() {
   text("INTRUSION", W / 2, 4, BG, TC_DATUM);
   drawSprite(ATTACK_UP, 2, 48, 3, back);
   int y = 40;
-  const int x = 126;
+  const int x = 132;
   useFont(BOLD18);
   text("HONK!", x, y, YELLOW);
   y += 36;
