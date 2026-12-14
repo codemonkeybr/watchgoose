@@ -57,6 +57,14 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
 
 ### Device findings
 
+- The radio is built with Realtek's own AmebaD core 3.1.9 (board "Ai-Thinker BW16",
+  the same RTL8720DN), not the 3.0.5 in Seeed's index: newer Wi-Fi driver, lwIP and
+  TLS. With it the Wio no longer gets dropped by the router after joining, and
+  latency fell from up to 250 ms to about 6 ms. 3.1.x fixes the serial buffer at 128
+  bytes; `boards/wio/patch-realtek-core.sh` makes it overridable again.
+- Reopening a port that just had connections fails on 3.1.9 (TIME_WAIT). Rotation
+  therefore closes only the port that leaves, listeners set `SO_REUSEADDR`, and a
+  port that fails to open is retried every 5 s.
 - Both serial ring buffers are 2 KB (128 and 256 bytes by default: a full HTTP
   request overflowed them). arduino-cli reuses a cached core built without the flag,
   so `flash.sh` builds with `--clean` and checks the linked buffer sizes.
@@ -64,8 +72,9 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
   `position()` instead. The PC stub in `tests/stubs` behaves the same way.
 - Copying to the card by hand once left 0-byte files (card removed before the copy
   finished); prefer `tools/sdpush.py`.
-- Some mesh routers drop the Wio about 20 s after the first join ("no beacon for a
-  long time"); the radio rejoins on its own. Power save is off.
+- With the 3.0.5 core, some mesh routers dropped the Wio about 20 s after the first
+  join ("no beacon for a long time"). The radio rejoins on its own either way, and
+  power save is off.
 
 ### Network stack limits (RTL8720)
 
@@ -75,7 +84,9 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
   lwIP allows 8 sockets in total, listeners and connections together, so 4 listeners
   leave 3 client slots and one for NTP.
 - Clients are served concurrently with short timeouts; when all slots are busy a new
-  connection is closed at once and logged as `dropped`.
+  connection is closed at once and logged as `dropped`. Six simultaneous clients on
+  one port: 3 served, 1 dropped (logged), 2 refused by the stack itself (never
+  reach the firmware, so not logged).
 
 ## SD card
 
@@ -148,10 +159,6 @@ software canary for Linux and Raspberry Pi:
   validation, queued so a slow server never delays the decoys.
 - **OpenCanary-compatible event log**: also write events in OpenCanary's JSON format,
   so its existing tools (correlator, log parsers) work with watchgoose.
-- **Update the Wio's Wi-Fi stack**: build the radio with Realtek's current AmebaD
-  core (ambiot/ambd_arduino 3.1.9 / 3.2.0) instead of Seeed's 3.0.5, for the newer
-  driver, lwIP and TLS. Check the serial buffer flags, the 5-listener limit and the
-  rejoin behaviour again after the move.
 - **More protocols** where the port budget allows (Redis, SMB negotiation, SNMP),
   and the CYD, with more sockets, can listen on more ports at once.
 
@@ -165,9 +172,8 @@ none:
   overflow would be easier to exploit than on Linux. Keep every parser bounded and
   fuzz it on the PC (`tests/`, AddressSanitizer + libFuzzer).
 - **The vendor's closed Wi-Fi stack.** The RTL8720's driver, lwIP and TLS come as
-  binary libraries in the AmebaD core. Seeed's board index stops at 3.0.5 (used
-  here); Realtek's own (ambiot/ambd_arduino) is at 3.1.9 / 3.2.0. Evaluate moving to
-  it. Fixes never arrive automatically: rebuild and reflash.
+  binary libraries in the AmebaD core: 3.1.9 from Realtek's own index (Seeed's stops
+  at 3.0.5). Fixes never arrive automatically: rebuild and reflash.
 - **Trap updates.** Whoever controls the trap files controls what the device answers.
   Online updates must use HTTPS with certificate validation and a signed bundle.
 - **Physical access.** The Wi-Fi password is plain text on the SD card, and the USB

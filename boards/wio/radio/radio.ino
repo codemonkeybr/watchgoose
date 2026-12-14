@@ -159,17 +159,48 @@ static void finish(Conn &c, bool report) {
 
 // ---- listeners -----------------------------------------------------------
 
+static void reportListen(int i) {
+  Row r("LISTEN");
+  r.field(ports[i]);
+  r.field(listeners[i] >= 0 ? "ok" : "fail");
+}
+
+// Only ports that leave the list are closed: a port that just had connections may
+// refuse to reopen for a while (TIME_WAIT), so the fixed ones are never touched.
 static void setPorts(const int *wanted, int n) {
+  if (n > MAX_PORTS) n = MAX_PORTS;
   for (int i = 0; i < MAX_PORTS; i++) {
+    bool keep = false;
+    for (int j = 0; j < n; j++) keep |= ports[i] == wanted[j];
+    if (keep) continue;
     if (listeners[i] >= 0) net_close(listeners[i]);
     listeners[i] = -1;
-    ports[i] = i < n ? wanted[i] : 0;
+    ports[i] = 0;
   }
-  for (int i = 0; i < n && i < MAX_PORTS; i++) {
+  for (int j = 0; j < n; j++) {
+    int slot = -1, free = -1;
+    for (int i = 0; i < MAX_PORTS; i++) {
+      if (ports[i] == wanted[j]) slot = i;
+      if (!ports[i] && free < 0) free = i;
+    }
+    if (slot < 0) {
+      slot = free;
+      ports[slot] = wanted[j];
+    }
+    if (listeners[slot] < 0) listeners[slot] = net_listen(ports[slot]);
+    reportListen(slot);
+  }
+}
+
+// A port that failed to open (still in TIME_WAIT, say) is retried until it opens.
+static void retryListeners() {
+  static unsigned long last = 0;
+  if (millis() - last < 5000) return;
+  last = millis();
+  for (int i = 0; i < MAX_PORTS; i++) {
+    if (!ports[i] || listeners[i] >= 0) continue;
     listeners[i] = net_listen(ports[i]);
-    Row r("LISTEN");
-    r.field(ports[i]);
-    r.field(listeners[i] >= 0 ? "ok" : "fail");
+    if (listeners[i] >= 0) reportListen(i);
   }
 }
 
@@ -303,6 +334,7 @@ static void lost() {
   for (int i = 0; i < MAX_PORTS; i++) {
     if (listeners[i] >= 0) net_close(listeners[i]);
     listeners[i] = -1;
+    ports[i] = 0;  // main sends $PORTS again after the rejoin
   }
   Row("WIFI").field("lost");
 }
@@ -439,4 +471,5 @@ void loop() {
       if (ready[i]) acceptClient(i);
   }
   checkTimeouts();
+  retryListeners();
 }

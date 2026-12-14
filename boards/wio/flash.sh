@@ -32,11 +32,18 @@ check_buffer() {  # check_buffer <elf> <symbol> <min bytes>
 check_buffer "$root/.build/main/main.ino.elf" Serial2 4096   # rx + tx ring
 
 if [[ "${1:-all}" != main ]]; then
-  # The toolchain package ships images of its own; they must not pass as ours.
-  tools="$tc/data/packages/realtek/tools/ameba_d_tools/1.0.4"
+  # The radio uses Realtek's own AmebaD core (newer Wi-Fi driver, lwIP and TLS than
+  # the 3.0.5 in Seeed's index), kept in its own arduino-cli data folder. The
+  # RTL8720DN is the chip of the Ai-Thinker BW16 board.
+  realtek="${REALTEK_DATA:-$tc/data-realtek}"
+  platform="$realtek/packages/realtek/hardware/AmebaD/3.1.9"
+  tools="$realtek/packages/realtek/tools/ameba_d_tools/1.1.3"
+  "$root/patch-realtek-core.sh" "$platform"
+  # The tool folder ships images of its own; they must not pass as ours.
   images=(km0_boot_all.bin km4_boot_all.bin km0_km4_image2.bin)
   for image in "${images[@]}"; do rm -f "$tools/$image"; done
-  "$cli" compile "${buffers[@]}" --build-path "$root/.build/radio" --fqbn realtek:AmebaD:ameba_rtl8721d "$root/radio"
+  ARDUINO_DIRECTORIES_DATA="$realtek" "$cli" compile "${buffers[@]}" \
+    --build-path "$root/.build/radio" --fqbn realtek:AmebaD:Ai-Thinker_BW16 "$root/radio"
   check_buffer "$root/.build/radio/application.axf" rx_buffer0 2048
   mkdir -p "$root/dist"
   for image in "${images[@]}"; do

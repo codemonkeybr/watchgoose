@@ -43,12 +43,14 @@ It only listens and answers. It never scans, attacks or calls anyone back.
 
 You need a microSD card (FAT32), the Wio Terminal, and a Linux machine for now.
 
-1. **Toolchain.** Install arduino-cli 1.x, the cores `Seeeduino:samd@1.8.6`
+1. **Toolchain.** Install arduino-cli 1.x with the core `Seeeduino:samd@1.8.6`
    (index `https://files.seeedstudio.com/arduino/package_seeeduino_boards_index.json`)
-   and `realtek:AmebaD@3.0.5`, the libraries `Seeed Arduino FS` and `ArduinoJson`,
-   and clone https://github.com/Seeed-Studio/ambd_flash_tool with a Python venv
-   holding `pyserial click colorama`. `boards/wio/flash.sh` expects all of it in
-   `../.toolchain` (or set `TOOLCHAIN`).
+   and the libraries `Seeed Arduino FS` and `ArduinoJson`; in a second arduino-cli
+   data folder, `realtek:AmebaD@3.1.9` (index
+   `https://github.com/ambiot/ambd_arduino/raw/master/Arduino_package/package_realtek_amebad_index.json`).
+   Clone https://github.com/Seeed-Studio/ambd_flash_tool with a Python venv holding
+   `pyserial click colorama`. `boards/wio/flash.sh` expects all of it in
+   `../.toolchain` (`data/`, `data-realtek/`; or set `TOOLCHAIN`, `REALTEK_DATA`).
 2. **SD card.** Copy `sdcard/config/` and `sdcard/cves/bundle.jsonl` +
    `manifest.json` to the card. Create `config/wifi.json` from `wifi.example.json`
    with your network's name and password. Set your time zone in

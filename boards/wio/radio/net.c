@@ -9,6 +9,8 @@
 int net_listen(int port) {
   const int s = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s < 0) return -1;
+  int reuse = 1;  // reopen a port that still has connections in TIME_WAIT
+  lwip_setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
