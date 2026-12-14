@@ -59,6 +59,10 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
 
 ### Device findings
 
+- Realtek's `WiFiSSLClient` does not reset between connections and its constructor
+  leaves fields uninitialised; a reused or `new`ed client fails or corrupts the heap.
+  The radio builds a fresh one per transfer in zeroed (calloc'd) memory. The free heap
+  is reported with every `$IP` heartbeat (stable at ~141 KB across many TLS attempts).
 - Realtek's 3.1.9 core has two TLS bugs that hang the whole radio:
   `SSLDrv::setSockRecvTimeout` calls itself, and the TLS connect sets no socket
   timeouts, so a silent server stalls the handshake forever. Its `WiFiClient` also
@@ -100,6 +104,8 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
 
 ```
 /config/wifi.json      {"ssid": "...", "password": "..."} (see wifi.example.json)
+/config/alerts.json    optional, secret: remote alert targets (see Remote alerts;
+                       example in sdcard/config/alerts.example.json)
 /config/honeypot.json  optional: fixed/rotate ports, rotate_minutes, hold_minutes,
                        timezone (POSIX TZ, e.g. "CST6") or utc_offset_minutes
 /cves/bundle.jsonl     every trap, one per line: what the device loads (seconds, not
@@ -185,17 +191,44 @@ cannot make a device install anything without the private key. A fork points
 Without a key in the firmware (`update_key.h` all zeros), online updates are off; the
 card can still be updated over USB with `tools/sdpush.py`.
 
+## Remote alerts
+
+`/config/alerts.json` lists up to four targets (`core/src/alerts.h` has the format):
+
+- `ntfy`: a phone notification through ntfy.sh or a self-hosted ntfy; title, priority
+  by severity (critical 5, high 4, else 3), a short text.
+- `telegram`: a message from your bot (`bot_token`, `chat_id`); plain text, so
+  attacker data cannot format it.
+- `opencanary`: the event exactly as OpenCanary logs it (`dst_host`, `dst_port`,
+  `src_host`, `logtype`, `logdata`, `node_id`, times), so tools built for OpenCanary
+  read it. HTTP is logtype 3000 (`REQUEST_TYPE`, `PATH`, `HOSTNAME`, `USERAGENT`),
+  Telnet 6001 and FTP 2000 (`USERNAME`, `PASSWORD`), SSH 4001, VNC 12001, RDP 14001,
+  MySQL 9003, anything else 18005. Extras go in `logdata` as `WATCHGOOSE_TRAP`,
+  `WATCHGOOSE_TITLE`, `WATCHGOOSE_SEVERITY`, `WATCHGOOSE_REPEATS`.
+- `json`: the event in watchgoose's own fields.
+
+Each target has a `min_severity` (`any` = every connection, trap or not: on a home
+network any touch is suspicious). Repeats of the same source and trap within 10
+minutes fold into the next alert ("+N similar"), and `max_per_hour` caps the rest.
+Alerts queue on the SAMD51 and go out one at a time through the radio, never during a
+trap download; a network failure or 5xx is retried twice, 30 s apart, a 4xx is not.
+Failures are logged as `alert_failed` (format and reason, never the URL or token).
+Telnet and FTP logins are also written to the SD log (`username`, `password`).
+
+Over HTTPS the radio verifies the server against the roots in
+`boards/wio/radio/ca_roots.h` (ISRG X1/X2, Go Daddy G2, GTS R1/R4, DigiCert G2,
+USERTrust RSA, Amazon 1; regenerate with `tools/make_ca_roots.sh`), including the host
+name. A server whose chain ends elsewhere, or with a self-signed certificate, is
+refused; plain `http://` works for a collector on the LAN.
+
 ## Roadmap
 
 Compared with [OpenCanary](https://github.com/thinkst/opencanary), the mature
 software canary for Linux and Raspberry Pi:
 
-- **Remote alerts** (the biggest gap): a webhook configured on the SD card
-  (`/config/alerts.json`: URL, format for Discord / Telegram / ntfy / plain JSON,
-  minimum severity, rate limit), sent by the radio over HTTPS with certificate
-  validation, queued so a slow server never delays the decoys.
-- **OpenCanary-compatible event log**: also write events in OpenCanary's JSON format,
-  so its existing tools (correlator, log parsers) work with watchgoose.
+- **OpenCanary-compatible SD log**: alerts already speak OpenCanary's format; the SD
+  log could too (`"log_format": "opencanary"`).
+- **Custom CA** for alert collectors with a private certificate (a PEM on the card).
 - **More protocols** where the port budget allows (Redis, SMB negotiation, SNMP),
   and the CYD, with more sockets, can listen on more ports at once.
 

@@ -8,3 +8,5 @@ __pycache__/
 **/config/wifi.json
 # Fuzzing work files (tests/fuzz/run.sh)
 .fuzz/
+# Alert webhook URLs and tokens are secrets too
+**/config/alerts.json

@@ -5,7 +5,7 @@
 // Rows (both directions):  $TYPE,field,...*XX   XX = XOR of the bytes between $ and *
 //   radio -> main  $READY                         waiting for credentials (every 2 s)
 //                  $WIFI,connecting|failed|lost
-//                  $IP,a.b.c.d                    joined (repeated every 30 s)
+//                  $IP,a.b.c.d,heap               joined (repeated every 30 s); free heap
 //                  $TIME,epoch                    from NTP (hourly)
 //                  $LISTEN,port,ok|fail           after every $PORTS
 //                  $REQ,id,port,ip,wait,hex       what a client sent; wait=1: main must
@@ -23,8 +23,12 @@
 //                  $SEND,id,hex                   bytes for a waiting client
 //                  $CLOSE,id                      finish a waiting client
 //                  $GET,id,tls,port,host,path     download a file (tls: 1 = HTTPS); one
-//                                                 at a time. The certificate is not
-//                                                 checked: what is downloaded is signed
+//                                                 transfer at a time. The certificate is
+//                                                 not checked: what is downloaded is signed
+//                  $POST,id,tls,port,host,path,hex(headers),hex(body)
+//                                                 send an alert; HTTPS checks the server
+//                                                 against ca_roots.h. Answers $HEAD then
+//                                                 $DONE (the response body is discarded)
 //                  $ACK,id                        ready for the next $DATA chunk
 //                  $ABORT,id                      stop a download
 //
@@ -33,11 +37,13 @@
 #include <WiFi.h>
 
 #include <WiFiSSLClient.h>
+#include <new>
 
+#include "ca_roots.h"
 #include "net.h"
 #include "radio.h"
 
-static_assert(SERIAL_BUFFER_SIZE >= 2048, "build with boards/wio/flash.sh (bigger serial buffer)");
+static_assert(SERIAL_BUFFER_SIZE >= 4096, "build with boards/wio/flash.sh (bigger serial buffer)");
 
 static const int MAX_PORTS = 4;
 static const int MAX_CLIENTS = 3;
@@ -320,14 +326,31 @@ static void checkTimeouts() {
 static const unsigned long DOWNLOAD_IDLE_MS = 20000;   // no byte or no $ACK this long
 static const unsigned long DOWNLOAD_MAX_MS = 300000;
 
-static WiFiSSLClient tlsClient;
-static char downloadHost[64];  // the TLS client keeps a pointer to it (SNI)
+// A fresh TLS client per transfer: Realtek's WiFiSSLClient does not reset cleanly
+// between connections (a connection that checks certificates fails after one that
+// did not). Its constructor also leaves fields uninitialised (the TLS config pointer
+// that the next connect frees, the cached-byte flag), which only works in zeroed
+// memory: so it is built in calloc'd memory. It keeps a pointer to the host name
+// (SNI), hence downloadHost.
+static WiFiSSLClient *tlsConn = nullptr;
+
+static WiFiSSLClient *newTlsClient() {
+  void *memory = calloc(1, sizeof(WiFiSSLClient));
+  return memory ? new (memory) WiFiSSLClient() : nullptr;
+}
+
+static void deleteTlsClient(WiFiSSLClient *c) {
+  c->~WiFiSSLClient();
+  free(c);
+}
+static char downloadHost[64];
 
 static struct {
   bool active;
   int id;
   bool tls;
   int sock;            // plain HTTP: our own lwIP socket
+  bool discard;        // POST: only the status matters
   bool headDone;
   int status;          // from the status line; 0 until it is read
   char line[160];      // header line being read; longer lines are cut (ignored)
@@ -349,15 +372,20 @@ static void downloadEnd(const char *failure) {
     r.field(dl.id);
     r.field((int)dl.sent);
   }
-  if (dl.tls) tlsClient.stop();
-  else if (dl.sock >= 0) net_close(dl.sock);
+  if (tlsConn) {
+    tlsConn->stop();
+    deleteTlsClient(tlsConn);
+    tlsConn = nullptr;
+  } else if (dl.sock >= 0) {
+    net_close(dl.sock);
+  }
   dl.active = false;
   dl.sock = -1;
 }
 
 static void downloadSend(const char *text) {
   if (dl.tls) {
-    tlsClient.write((const uint8_t *)text, strlen(text));
+    if (tlsConn) tlsConn->write((const uint8_t *)text, strlen(text));
     return;
   }
   else net_send(dl.sock, (const uint8_t *)text, strlen(text));
@@ -366,26 +394,31 @@ static void downloadSend(const char *text) {
 // >0 bytes read, 0 connection closed, -1 nothing yet.
 static int downloadRead(uint8_t *buf, int size) {
   if (dl.tls) {
-    if (tlsClient.available()) {
-      const int n = tlsClient.read(buf, size);
+    if (!tlsConn) return 0;
+    if (tlsConn->available()) {
+      const int n = tlsConn->read(buf, size);
       if (n > 0) return n;
     }
-    return tlsClient.connected() ? -1 : 0;
+    return tlsConn->connected() ? -1 : 0;
   }
   return net_recv(dl.sock, buf, size);
 }
 
-static void downloadStart(int id, bool tls, int port, const char *host, const char *path) {
+// GET (headers and body null) or POST. Only POST checks the server's certificate.
+static void downloadStart(int id, bool tls, int port, const char *host, const char *path,
+                          const char *headers = nullptr, const char *body = nullptr) {
   if (dl.active) {
     Row r("FAIL");
     r.field(id);
     r.field("busy");
     return;
   }
+  const bool post = body != nullptr;
   memset(&dl, 0, sizeof(dl));
   dl.active = true;
   dl.id = id;
   dl.tls = tls;
+  dl.discard = post;
   dl.sock = -1;
   dl.length = -1;
   dl.started = dl.last = millis();
@@ -394,9 +427,13 @@ static void downloadStart(int id, bool tls, int port, const char *host, const ch
   // Blocks for the TCP and TLS handshakes (a second or two); decoys wait meanwhile.
   if (tls) {
     // The handshake is bounded by the core patch (boards/wio/patch-realtek-core.sh):
-    // 3 s per read, 30 s per write.
-    if (!tlsClient.connect(downloadHost, port)) return downloadEnd("connect");
-    tlsClient.setRecvTimeout(50);  // then poll: never stall the decoys
+    // 3 s per read, 30 s per write. Alerts carry our data: verify the server.
+    tlsConn = newTlsClient();
+    if (!tlsConn) return downloadEnd("out of memory");
+    const int ok = post ? tlsConn->connect(downloadHost, port, (unsigned char *)CA_ROOTS, nullptr, nullptr)
+                        : tlsConn->connect(downloadHost, port);
+    if (!ok) return downloadEnd(post ? "connect or certificate" : "connect");
+    tlsConn->setRecvTimeout(50);  // then poll: never stall the decoys
   } else {
     IPAddress ip;
     if (WiFi.hostByName(downloadHost, ip) != 1) return downloadEnd("dns");
@@ -405,11 +442,21 @@ static void downloadStart(int id, bool tls, int port, const char *host, const ch
     if (dl.sock < 0) return downloadEnd("connect");
   }
   // HTTP/1.0: the server must not use chunked encoding.
-  downloadSend("GET ");
+  downloadSend(post ? "POST " : "GET ");
   downloadSend(path);
   downloadSend(" HTTP/1.0\r\nHost: ");
   downloadSend(downloadHost);
-  downloadSend("\r\nUser-Agent: watchgoose\r\nConnection: close\r\n\r\n");
+  downloadSend("\r\nUser-Agent: watchgoose\r\nConnection: close\r\n");
+  if (post) {
+    char length[40];
+    snprintf(length, sizeof(length), "Content-Length: %d\r\n", (int)strlen(body));
+    downloadSend(length);
+    downloadSend(headers);
+    downloadSend("\r\n");
+    downloadSend(body);
+  } else {
+    downloadSend("\r\n");
+  }
 }
 
 // Reads the status line and headers line by line, keeping only the status and the
@@ -429,10 +476,13 @@ static void headLine() {
     dl.status = atoi(space + 1);
   } else if (!dl.lineLen) {
     dl.headDone = true;
-    Row r("HEAD");
-    r.field(dl.id);
-    r.field(dl.status);
-    r.field((int)dl.length);
+    {
+      Row r("HEAD");
+      r.field(dl.id);
+      r.field(dl.status);
+      r.field((int)dl.length);
+    }
+    if (dl.discard) downloadEnd(nullptr);
   } else if (startsWithNocase(dl.line, "content-length:")) {
     dl.length = atol(dl.line + 15);
   }
@@ -556,6 +606,20 @@ static void command(char *line) {
     int n = 0;
     for (char *tok = strtok(rest, ","); tok && n < 5; tok = strtok(nullptr, ",")) f[n++] = tok;
     if (n == 5) downloadStart(atoi(f[0]), atoi(f[1]) == 1, atoi(f[2]), f[3], f[4]);
+  } else if (!strcmp(type, "POST") && rest) {
+    // id,tls,port,host,path,hex(headers),hex(body): split by hand, fields may be empty.
+    char *f[7];
+    int n = 0;
+    for (char *p = rest; p && n < 7;) {
+      f[n++] = p;
+      p = strchr(p, ',');
+      if (p) *p++ = 0;
+    }
+    if (n < 7) return;
+    static char headers[400], body[800];
+    headers[unhex(f[5], (uint8_t *)headers, sizeof(headers) - 1)] = 0;
+    body[unhex(f[6], (uint8_t *)body, sizeof(body) - 1)] = 0;
+    downloadStart(atoi(f[0]), atoi(f[1]) == 1, atoi(f[2]), f[3], f[4], headers, body);
   } else if (!strcmp(type, "ACK") && rest) {
     if (dl.active && dl.id == atoi(rest)) {
       dl.waitAck = false;
@@ -570,7 +634,7 @@ static void command(char *line) {
 }
 
 static void readCommands() {
-  static char line[1600];
+  static char line[3200];  // a $POST with a full alert is about 2 KB
   static int n = 0;
   while (Serial.available()) {
     const char c = Serial.read();
@@ -589,7 +653,9 @@ static void readCommands() {
 static void reportIp() {
   IPAddress ip = WiFi.localIP();
   const uint8_t a[4] = {ip[0], ip[1], ip[2], ip[3]};
-  Row("IP").ip(a);
+  Row r("IP");
+  r.ip(a);
+  r.field((int)os_get_free_heap_size_arduino());  // free heap, to spot leaks
 }
 
 static bool reportTime() {

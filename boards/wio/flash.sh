@@ -20,6 +20,10 @@ port=${PORT:-/dev/ttyACM0}
 buffers=(--clean
          --build-property "compiler.c.extra_flags=-DSERIAL_BUFFER_SIZE=2048"
          --build-property "compiler.cpp.extra_flags=-DSERIAL_BUFFER_SIZE=2048")
+# The radio receives whole alerts (~2 KB rows) in one go: twice that.
+radio_buffers=(--clean
+         --build-property "compiler.c.extra_flags=-DSERIAL_BUFFER_SIZE=4096"
+         --build-property "compiler.cpp.extra_flags=-DSERIAL_BUFFER_SIZE=4096")
 nm="$tc/data/packages/Seeeduino/tools/arm-none-eabi-gcc/7-2017q4/bin/arm-none-eabi-nm"
 check_buffer() {  # check_buffer <elf> <symbol> <min bytes>
   local hex size=""
@@ -42,9 +46,9 @@ if [[ "${1:-all}" != main ]]; then
   # The tool folder ships images of its own; they must not pass as ours.
   images=(km0_boot_all.bin km4_boot_all.bin km0_km4_image2.bin)
   for image in "${images[@]}"; do rm -f "$tools/$image"; done
-  ARDUINO_DIRECTORIES_DATA="$realtek" "$cli" compile "${buffers[@]}" \
+  ARDUINO_DIRECTORIES_DATA="$realtek" "$cli" compile "${radio_buffers[@]}" \
     --build-path "$root/.build/radio" --fqbn realtek:AmebaD:Ai-Thinker_BW16 "$root/radio"
-  check_buffer "$root/.build/radio/application.axf" rx_buffer0 2048
+  check_buffer "$root/.build/radio/application.axf" rx_buffer0 4096
   mkdir -p "$root/dist"
   for image in "${images[@]}"; do
     [[ -s "$tools/$image" ]] || { echo "Build produced no $image" >&2; exit 1; }

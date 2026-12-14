@@ -8,6 +8,7 @@ json="${TOOLCHAIN:-$root/../.toolchain}/user/libraries/ArduinoJson/src"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 core=("$root/core/src/traps.cpp" "$root/core/src/text.cpp" "$root/core/src/update.cpp"
+      "$root/core/src/alerts.cpp"
       "$root/core/src/monocypher/monocypher.c" "$root/core/src/monocypher/monocypher-ed25519.c")
 build() {  # build <name> <source>
   g++ -std=c++17 -O1 -x c++ -I"$root/tests/stubs" -I"$root/core/src" -I"$json" \
@@ -25,3 +26,7 @@ openssl pkey -in "$out/key.pem" -pubout -outform DER | tail -c 32 > "$out/key.pu
 openssl pkeyutl -sign -inkey "$out/key.pem" -rawin -in "$root/sdcard/cves/update.json" -out "$out/update.sig"
 "$out/update_test" "$root/sdcard/cves/update.json" "$out/update.sig" "$out/key.pub" \
     "$root/sdcard/cves/bundle.jsonl"
+
+echo "== alerts"
+build alerts_test "$root/tests/alerts_test.cpp"
+"$out/alerts_test"

@@ -32,6 +32,16 @@ every attempt to its SD card.
 
 It only listens and answers. It never scans, attacks or calls anyone back.
 
+## Alerts on your phone
+
+Put a `config/alerts.json` on the card (see `sdcard/config/alerts.example.json`) and
+the goose also tells you remotely: a notification through [ntfy](https://ntfy.sh), a
+Telegram message from your bot, or the event in [OpenCanary](https://github.com/thinkst/opencanary)'s
+JSON format for whatever already reads OpenCanary logs. Each target can ask only for
+the attacks that matter (`min_severity`), repeats are folded, and the number of alerts
+per hour is capped, so a port scan does not empty your battery. Alerts go out over
+HTTPS with the server's certificate checked.
+
 ## Boards
 
 | Board | Status |
@@ -54,7 +64,8 @@ You need a microSD card (FAT32), the Wio Terminal, and a Linux machine for now.
 2. **SD card.** Copy `sdcard/config/` and `sdcard/cves/bundle.jsonl` +
    `manifest.json` to the card. Create `config/wifi.json` from `wifi.example.json`
    with your network's name and password. Set your time zone in
-   `config/honeypot.json` (POSIX TZ string, e.g. `"CST6"`).
+   `config/honeypot.json` (POSIX TZ string, e.g. `"CST6"`). Optionally create
+   `config/alerts.json` from `alerts.example.json`.
 3. **Flash.** Connect the Wio by USB and run `boards/wio/flash.sh`. This replaces
    the Wi-Fi chip's factory firmware and the main sketch.
 4. **Watch.** The screen shows the goose's IP address. Try

@@ -1,0 +1,9 @@
+{
+  "name": "living-room",
+  "max_per_hour": 20,
+  "alerts": [
+    {"format": "ntfy", "url": "https://ntfy.sh/replace-with-a-long-random-topic", "min_severity": "any"},
+    {"format": "telegram", "bot_token": "123456789:replace-with-your-bot-token", "chat_id": "123456789", "min_severity": "high"},
+    {"format": "opencanary", "url": "https://siem.example.org/ingest", "token": "optional-bearer-token"}
+  ]
+}

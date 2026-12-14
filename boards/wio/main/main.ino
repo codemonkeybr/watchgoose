@@ -11,6 +11,7 @@
 #include <TFT_eSPI.h>
 #include <time.h>
 
+#include "alerts.h"
 #include "text.h"
 #include "traps.h"
 #include "update.h"
@@ -75,6 +76,7 @@ static void loadConfig() {
     haveCredentials = ssid[0] != 0;
   }
   if (f) f.close();
+  loadAlerts();
   // Optional: {"fixed":[80,23,22],"rotate":[...],"rotate_minutes":30,
   //            "timezone":"CST6", "update_url":"https://...", "update_hours":24}
   f = SD.open("/config/honeypot.json", FILE_READ);
@@ -355,17 +357,41 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
   events++;
   hitsTotal += nHits > 0;
 
+  Severity worst = SEV_UNKNOWN;
+  for (int i = 0; i < nHits; i++)
+    if (trapSeverity(hits[i]) > worst) worst = trapSeverity(hits[i]);
+
+  // The same event, flattened for remote alerts (core/src/alerts.h).
+  static AlertEvent ae;
+  memset(&ae, 0, sizeof(ae));
+  if (now()) {
+    formatTime(ae.utc, sizeof(ae.utc), "%Y-%m-%d %H:%M:%S", false);
+    formatTime(ae.local, sizeof(ae.local), "%Y-%m-%d %H:%M:%S", true);
+  }
+  strlcpy(ae.src, from, sizeof(ae.src));
+  strlcpy(ae.dst, ip, sizeof(ae.dst));
+  ae.dstPort = port;
+  strlcpy(ae.service, serviceName(port), sizeof(ae.service));
+  ae.severity = nHits ? worst : 0;
+  if (nHits) {
+    strlcpy(ae.trap, trapId(hits[0]), sizeof(ae.trap));
+    trapTitle(hits[0], ae.title, sizeof(ae.title));
+  }
+  if (r.methodLen) {
+    printable(ae.method, sizeof(ae.method), r.method, r.methodLen);
+    printable(ae.path, sizeof(ae.path), r.path, r.pathLen);
+    headerValue(r, "User-Agent", ae.userAgent, sizeof(ae.userAgent));
+    headerValue(r, "Host", ae.host, sizeof(ae.host));
+  }
+  extractLogin(ae.service, buf, len, ae.user, sizeof(ae.user), ae.pass, sizeof(ae.pass));
+
   JsonDocument ev;
   stamp(ev);
   ev["ip"] = from;
   ev["port"] = port;
   ev["service"] = serviceName(port);
   JsonArray ids = ev["traps"].to<JsonArray>();
-  Severity worst = SEV_UNKNOWN;
-  for (int i = 0; i < nHits; i++) {
-    ids.add(trapId(hits[i]));
-    if (trapSeverity(hits[i]) > worst) worst = trapSeverity(hits[i]);
-  }
+  for (int i = 0; i < nHits; i++) ids.add(trapId(hits[i]));
   char field[400];
   if (r.methodLen) {
     printable(field, sizeof(field), r.method, r.methodLen);
@@ -375,10 +401,15 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
     headerValue(r, "User-Agent", field, sizeof(field));
     if (field[0]) ev["user_agent"] = field;
   }
+  if (ae.user[0] || ae.pass[0]) {
+    ev["username"] = ae.user;
+    ev["password"] = ae.pass;
+  }
   ev["bytes"] = len;
   printable(field, sizeof(field), buf, len);
   ev["data"] = field;
   logEvent(ev);
+  queueAlert(ae);
 
   // Screen: "12:03 80  192.168.1.9  CVE-2021-41773"
   char clock[8] = "--:--";
@@ -398,9 +429,7 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
   pushRecent(line, nHits ? severityColor(worst) : TFT_DARKGREY);
 
   if (nHits) {
-    char title[48] = "";
-    trapTitle(hits[0], title, sizeof(title));
-    snprintf(line, sizeof(line), " %s %s", severityName(worst), title[0] ? title : trapId(hits[0]));
+    snprintf(line, sizeof(line), " %s %s", severityName(worst), ae.title[0] ? ae.title : trapId(hits[0]));
     drawAlert(line, worst >= SEV_HIGH ? TFT_RED : TFT_NAVY);
     beep(worst);
   }
@@ -615,6 +644,145 @@ static void updateRow(const char *type, char **fields, int n) {
   }
 }
 
+// ---- remote alerts ---------------------------------------------------------------
+// /config/alerts.json (core/src/alerts.h). Each event that passes a target's
+// min_severity and the limiter is queued; one POST at a time goes through the radio,
+// never while a trap update is downloading. A failed POST is retried twice, 30 s apart.
+
+static const int ALERT_QUEUE = 6;
+static AlertConfig alertCfg;
+static bool alertsOn = false;
+static AlertLimiter limiter;
+static struct Pending {
+  AlertEvent e;
+  uint8_t mask;   // targets still to send to
+  uint8_t tries;  // failures for the current target
+} alertQueue[ALERT_QUEUE];
+static int alertHead = 0, alertCount = 0;
+static struct {
+  bool busy;
+  int id, target, status;
+  unsigned long last, retryAt;
+} al;
+static int alertsSent = 0, alertsFailed = 0;
+
+static void loadAlerts() {
+  alertsOn = false;
+  File f = SD.open("/config/alerts.json", FILE_READ);
+  if (!f) return;
+  static char buf[2048];
+  const int n = f.read(buf, sizeof(buf));
+  f.close();
+  alertsOn = n > 0 && n < (int)sizeof(buf) && parseAlertConfig(buf, n, alertCfg);
+  limiterReset(limiter);
+}
+
+static void queueAlert(const AlertEvent &e) {
+  if (!alertsOn) return;
+  uint8_t mask = 0;
+  for (int i = 0; i < alertCfg.count; i++)
+    if (e.severity >= alertCfg.targets[i].minSeverity) mask |= 1 << i;
+  if (!mask) return;
+  int repeats;
+  if (!limiterAdmit(limiter, e.src, e.trap[0] ? e.trap : e.service, millis() / 1000, alertCfg.maxPerHour,
+                    repeats))
+    return;
+  if (alertCount == ALERT_QUEUE) {  // full: the oldest goes
+    if (al.busy) return;            // ...unless it is being sent right now
+    alertHead = (alertHead + 1) % ALERT_QUEUE;
+    alertCount--;
+    alertsFailed++;
+  }
+  Pending &p = alertQueue[(alertHead + alertCount) % ALERT_QUEUE];
+  p.e = e;
+  p.e.repeats = repeats;
+  p.mask = mask;
+  p.tries = 0;
+  alertCount++;
+}
+
+static const char *formatName(AlertFormat f) {
+  return f == FMT_NTFY ? "ntfy" : f == FMT_TELEGRAM ? "telegram" : f == FMT_OPENCANARY ? "opencanary" : "json";
+}
+
+// permanent: a 4xx (bad token, bad URL) will not get better by trying again; 429
+// (rate limited) and everything else might.
+static void alertFinish(const char *failure, bool permanent = false) {
+  al.busy = false;
+  Pending &p = alertQueue[alertHead];
+  const uint8_t bit = 1 << al.target;
+  if (!failure) {
+    p.mask &= ~bit;
+    p.tries = 0;
+    alertsSent++;
+  } else {
+    p.tries++;
+    JsonDocument ev;  // never log the URL or token: they are secrets
+    stamp(ev);
+    ev["event"] = "alert_failed";
+    ev["target"] = formatName(alertCfg.targets[al.target].format);
+    ev["reason"] = failure;
+    ev["try"] = p.tries;
+    logEvent(ev);
+    if (p.tries >= 3 || permanent) {
+      p.mask &= ~bit;
+      p.tries = 0;
+      alertsFailed++;
+    } else {
+      al.retryAt = millis() + 30000;
+    }
+  }
+  if (!p.mask) {
+    alertHead = (alertHead + 1) % ALERT_QUEUE;
+    alertCount--;
+  }
+}
+
+static void alertSendNext() {
+  Pending &p = alertQueue[alertHead];
+  int t = 0;
+  while (t < alertCfg.count && !(p.mask & (1 << t))) t++;
+  if (t >= alertCfg.count) {  // nothing left for this one
+    alertHead = (alertHead + 1) % ALERT_QUEUE;
+    alertCount--;
+    return;
+  }
+  const AlertTarget &target = alertCfg.targets[t];
+  static AlertRequest req;
+  al.target = t;
+  if (!buildAlert(target, alertCfg.name, p.e, req)) {
+    p.tries = 2;  // will not fit next time either
+    return alertFinish("too long");
+  }
+  static char row[2600];
+  al.id = nextDownloadId++;
+  snprintf(row, sizeof(row), "POST,%d,%d,%d,%s,%s,", al.id, target.url.tls ? 1 : 0, target.url.port,
+           target.url.host, req.path);
+  appendHex(row, sizeof(row), (const uint8_t *)req.headers, strlen(req.headers));
+  strlcat(row, ",", sizeof(row));
+  appendHex(row, sizeof(row), (const uint8_t *)req.body, strlen(req.body));
+  al.busy = true;
+  al.status = 0;
+  al.last = millis();
+  sendRow(row);
+}
+
+// $HEAD / $DONE / $FAIL for the alert being sent.
+static void alertRow(const char *type, char **fields, int n) {
+  if (!al.busy || n < 2 || atoi(fields[1]) != al.id) return;
+  al.last = millis();
+  if (!strcmp(type, "HEAD") && n > 2) {
+    al.status = atoi(fields[2]);
+  } else if (!strcmp(type, "DONE")) {
+    char failure[24];
+    snprintf(failure, sizeof(failure), "HTTP %d", al.status);
+    const bool ok = al.status >= 200 && al.status < 300;
+    alertFinish(ok ? nullptr : failure, al.status >= 400 && al.status < 500 && al.status != 429);
+  } else if (!strcmp(type, "FAIL")) {
+    alertFinish(n > 2 ? fields[2] : "failed");
+  }
+}
+
 static void handleRow(char *row) {
   char *fields[8] = {};
   const int n = splitRow(row, fields, 8);
@@ -664,6 +832,7 @@ static void handleRow(char *row) {
   } else if (!strcmp(type, "HEAD") || !strcmp(type, "DATA") || !strcmp(type, "DONE") ||
              !strcmp(type, "FAIL")) {
     updateRow(type, fields, n);
+    alertRow(type, fields, n);
     return;  // a download is many rows: no redraw for each
   } else if (!strcmp(type, "BUSY") && n > 2) {
     dropped++;
@@ -745,6 +914,7 @@ void setup() {
   ev["trap_ram"] = (int)trapsMemory();
   installedVersion = readInstalledVersion();
   ev["traps_version"] = installedVersion;
+  ev["alert_targets"] = alertsOn ? alertCfg.count : 0;
   logEvent(ev);
 
   RTL8720D.begin(115200);
@@ -914,7 +1084,16 @@ void loop() {
     ev["ports"] = portText;
     logEvent(ev);
   }
-  if (joined && up.stage == UP_IDLE && nextUpdateAt && (long)(millis() - nextUpdateAt) >= 0) {
+  if (alertsOn && joined && alertCount && !al.busy && up.stage == UP_IDLE &&
+      (long)(millis() - al.retryAt) >= 0)
+    alertSendNext();
+  if (al.busy && millis() - al.last > 60000) {
+    char abort[16];
+    snprintf(abort, sizeof(abort), "ABORT,%d", al.id);
+    sendRow(abort);
+    alertFinish("stalled");
+  }
+  if (joined && up.stage == UP_IDLE && !al.busy && nextUpdateAt && (long)(millis() - nextUpdateAt) >= 0) {
     nextUpdateAt = 0;
     updateStart();
   }
