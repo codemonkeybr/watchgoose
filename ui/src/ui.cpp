@@ -198,9 +198,18 @@ static int wrapChars(const char *s, int x, int y, int width, int maxLines, int l
 }
 
 // The goose, with a grey outline so its black head shows on a dark background.
-static char goosePixel(const char *const *art, int x, int y) {
-  if (x < 0 || y < 0 || x >= GOOSE_W || y >= GOOSE_H) return '.';
-  return art[y][x];
+struct Sprite {
+  const char *const *rows;
+  int w, h;
+};
+static const Sprite IDLE = {GOOSE_IDLE, GOOSE_W, GOOSE_H};
+static const Sprite HONK = {GOOSE_HONK, GOOSE_W, GOOSE_H};
+static const Sprite ATTACK_UP = {GOOSE_ATTACK_UP, ATTACK_W, ATTACK_H};
+static const Sprite ATTACK_DOWN = {GOOSE_ATTACK_DOWN, ATTACK_W, ATTACK_H};
+
+static char goosePixel(const Sprite &g, int x, int y) {
+  if (x < 0 || y < 0 || x >= g.w || y >= g.h) return '.';
+  return g.rows[y][x];
 }
 
 static uint16_t gooseColor(char c) {
@@ -216,11 +225,10 @@ static uint16_t gooseColor(char c) {
   }
 }
 
-static void drawGoose(int x0, int y0, int scale, bool honk, uint16_t bg) {
-  const char *const *art = honk ? GOOSE_HONK : GOOSE_IDLE;
+static void drawSprite(const Sprite &art, int x0, int y0, int scale, uint16_t bg) {
   const uint16_t edge = rgb(110, 118, 128);
-  for (int y = -1; y <= GOOSE_H; y++) {
-    for (int x = -1; x <= GOOSE_W; x++) {
+  for (int y = -1; y <= art.h; y++) {
+    for (int x = -1; x <= art.w; x++) {
       const char c = goosePixel(art, x, y);
       uint16_t color;
       if (c != '.') {
@@ -233,6 +241,10 @@ static void drawGoose(int x0, int y0, int scale, bool honk, uint16_t bg) {
       tft->fillRect(x0 + (x + 1) * scale, y0 + (y + 1) * scale, scale, scale, color);
     }
   }
+}
+
+static void drawGoose(int x0, int y0, int scale, bool honk, uint16_t bg) {
+  drawSprite(honk ? HONK : IDLE, x0, y0, scale, bg);
 }
 
 static void pill(const char *s, int x, int y, uint16_t bg, uint16_t fg) {
@@ -436,20 +448,25 @@ static void drawLastCapture() {
       break;
     }
   }
-  drawGoose(2, y - 2, 2, alarm, BG);  // the screen bezel hides the first pixels
+  bool tripped = false;
+  for (int i = 0; i < nBreakers; i++) tripped |= breakers[i].state == 2;
+  // the screen bezel hides the first pixels: start 2 in
+  if (tripped) drawSprite(ATTACK_UP, 2, y - 3, 2, BG);  // on guard until the breakers are reset
+  else drawGoose(2, y - 2, 2, false, BG);
+  const int tx = tripped ? 86 : 76;
   useFont(1);
-  text("LAST CAPTURE", 76, y + 2, DIM);
+  text("LAST CAPTURE", tx, y + 2, DIM);
   char s[64];
   if (!last) {
     useFont(BOLD);
-    text("all quiet", 76, y + 14, GREEN);
+    text("all quiet", tx, y + 14, GREEN);
   } else {
     useFont(BOLD);
-    fit(last->trap, s, sizeof(s), W - 82);
-    text(s, 76, y + 14, severityColor(last->severity));
+    fit(last->trap, s, sizeof(s), W - tx - 6);
+    text(s, tx, y + 14, severityColor(last->severity));
     useFont(2);
     snprintf(s, sizeof(s), "%s from %s", last->clock[0] ? last->clock : "--:--", last->src);
-    text(s, 76, y + 34, TEXT);
+    text(s, tx, y + 34, TEXT);
   }
   useFont(1);
   if (noticeUntil && (long)(noticeUntil - millis()) > 0) {
@@ -694,9 +711,9 @@ static void drawAlarm() {
   tft->fillRect(0, 0, W, 30, color);
   useFont(BOLD12);
   text("INTRUSION", W / 2, 4, BG, TC_DATUM);
-  drawGoose(4, 54, 3, true, back);
+  drawSprite(ATTACK_UP, 2, 48, 3, back);
   int y = 40;
-  const int x = 116;
+  const int x = 126;
   useFont(BOLD18);
   text("HONK!", x, y, YELLOW);
   y += 36;
@@ -978,7 +995,7 @@ void uiLoop() {
       honkFrame = !honkFrame;
       const uint8_t sev = alarmEvent.severity;
       const uint16_t back = sev >= 5 ? rgb(60, 8, 8) : sev == 4 ? rgb(60, 32, 4) : rgb(14, 24, 44);
-      drawGoose(4, 54, 3, honkFrame, back);
+      drawSprite(honkFrame ? ATTACK_DOWN : ATTACK_UP, 2, 48, 3, back);  // flapping
     }
     if (now - alarmStart > ALARM_MS) {
       alarm = false;
