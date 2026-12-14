@@ -165,6 +165,36 @@ static int wrap(const char *s, int x, int y, int width, int maxLines, int lineH,
   return y + lines * lineH;
 }
 
+// Text broken to width at any character, preferring a break after / ? & = or space
+// (paths and user agents have few spaces). Returns the y after the last line.
+static int wrapChars(const char *s, int x, int y, int width, int maxLines, int lineH, uint16_t color) {
+  char line[96];
+  int lines = 0;
+  while (*s && lines < maxLines) {
+    int n = 0, lastBreak = 0;
+    while (s[n] && n < (int)sizeof(line) - 1) {
+      line[n] = s[n];
+      line[n + 1] = 0;
+      if (tft->textWidth(line) > width) break;
+      if (strchr("/?&= ", s[n])) lastBreak = n + 1;
+      n++;
+    }
+    if (s[n] && lastBreak > n / 2) n = lastBreak;  // a natural break point near the end
+    if (!n) n = 1;
+    if (lines == maxLines - 1 && s[n]) {  // last line and still more: cut with ".."
+      char rest[96];
+      fit(s, rest, sizeof(rest), width);
+      text(rest, x, y + lines * lineH, color);
+      return y + (lines + 1) * lineH;
+    }
+    snprintf(line, sizeof(line), "%.*s", n, s);
+    text(line, x, y + lines * lineH, color);
+    lines++;
+    s += n;
+  }
+  return y + lines * lineH;
+}
+
 // The goose, with a grey outline so its black head shows on a dark background.
 static char goosePixel(const char *const *art, int x, int y) {
   if (x < 0 || y < 0 || x >= GOOSE_W || y >= GOOSE_H) return '.';
@@ -496,23 +526,23 @@ static void drawDetail() {
   y += 22;
   useFont(2);
   if (e.title[0]) y = wrap(e.title, 8, y, W - 16, 2, 16, TEXT) + 4;
-  auto row = [&](const char *label, const char *value) {
+  // A label and its value; long values wrap onto the lines left above the bottom bar.
+  auto row = [&](const char *label, const char *value, int maxLines = 1) {
     if (!value[0] || y > H - BOTTOM - 18) return;
     text(label, 8, y, DIM);
-    char v[80];
-    fit(value, v, sizeof(v), W - 96);
-    text(v, 88, y, TEXT);
-    y += 17;
+    const int room = (H - BOTTOM - 4 - y) / 17;
+    y = wrapChars(value, 88, y, W - 96, max(1, min(maxLines, room)), 17, TEXT);
   };
   row("when", e.clock[0] ? e.clock : "--:--");
   row("from", e.src);
   snprintf(s, sizeof(s), "%u (%s)", e.port, e.service);
   row("port", s);
   if (e.method[0]) {
-    snprintf(s, sizeof(s), "%s %s", e.method, e.path);
-    row("request", s);
+    char request[160];
+    snprintf(request, sizeof(request), "%s %s", e.method, e.path);
+    row("request", request, 4);
   }
-  row("agent", e.userAgent);
+  row("agent", e.userAgent, 3);
   if (e.user[0] || e.pass[0]) {
     snprintf(s, sizeof(s), "%s / %s", e.user, e.pass);
     row("login", s);

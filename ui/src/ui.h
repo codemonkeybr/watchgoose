@@ -35,8 +35,8 @@ struct UiEvent {
   char trap[24];      // first trap hit, "" if none
   char title[64];
   char method[8];
-  char path[64];
-  char userAgent[48];
+  char path[128];
+  char userAgent[96];
   char user[24];      // login typed into Telnet/FTP
   char pass[24];
 };
