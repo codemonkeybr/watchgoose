@@ -1,0 +1,1 @@
+{"family":true,"format":1,"id":"FAM-shellshock","match":[{"all":[{"contains":"() {","in":"headers"}]}],"service":"http","severity":"critical","source":"manual","title":"Shellshock function definition in a header (CVE-2014-6271)"}

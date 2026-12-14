@@ -1,0 +1,442 @@
+// RTL8720DN side of the honeypot: joins Wi-Fi, listens on the decoy ports, and talks
+// to each client. It does not judge anything: every request goes to the SAMD51 (main),
+// which matches it against the traps, logs it and, for HTTP, writes the reply.
+//
+// Rows (both directions):  $TYPE,field,...*XX   XX = XOR of the bytes between $ and *
+//   radio -> main  $READY                         waiting for credentials (every 2 s)
+//                  $WIFI,connecting|failed|lost
+//                  $IP,a.b.c.d                    joined (repeated every 30 s)
+//                  $TIME,epoch                    from NTP (hourly)
+//                  $LISTEN,port,ok|fail           after every $PORTS
+//                  $REQ,id,port,ip,wait,hex       what a client sent; wait=1: main must
+//                                                 answer with $SEND/$CLOSE for this id
+//                  $BUSY,port,ip                  no free client slot: dropped
+//                  $ERR,text                      diagnostics (e.g. NTP)
+//   main -> radio  $W,hex(ssid),hex(password)     credentials
+//                  $PORTS,p,p,...                 ports to listen on (at most 4)
+//                  $SEND,id,hex                   bytes for a waiting client
+//                  $CLOSE,id                      finish a waiting client
+//
+// The network stack allows 8 sockets: 4 listeners leave room for 3 clients and NTP.
+// Realtek's printf rejects %lu and %u: format everything with %d.
+#include <WiFi.h>
+
+#include "net.h"
+#include "radio.h"
+
+static_assert(SERIAL_BUFFER_SIZE >= 2048, "build with boards/wio/flash.sh (bigger serial buffer)");
+
+static const int MAX_PORTS = 4;
+static const int MAX_CLIENTS = 3;
+static const unsigned long QUIET_MS = 1500;  // client silent this long: done
+static const unsigned long LIFE_MS = 10000;  // hard limit per client
+static const unsigned long ANSWER_MS = 3000; // main must answer a $REQ within this
+
+// ---- services ------------------------------------------------------------
+
+
+// MySQL 5.7 server greeting (protocol 10), with the 4-byte packet header.
+static const uint8_t MYSQL_GREETING[] = {
+    0x4a, 0x00, 0x00, 0x00, 0x0a, '5', '.', '7', '.', '4', '2', 0x00, 0x2c, 0x00, 0x00, 0x00,
+    'k', '7', '#', 'Q', 'p', '2', 'x', '9', 0x00, 0xff, 0xf7, 0x21, 0x02, 0x00, 0xff, 0x81,
+    0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 'R', '4', 'v', 'y',
+    'Z', '8', 'w', 'L', 'm', '1', 'c', 'D', 0x00, 'm', 'y', 's', 'q', 'l', '_', 'n', 'a',
+    't', 'i', 'v', 'e', '_', 'p', 'a', 's', 's', 'w', 'o', 'r', 'd', 0x00};
+
+
+static const Service SERVICES[] = {
+    {80, HTTP, {}, nullptr, 0},
+    {8080, HTTP, {}, nullptr, 0},
+    // IoT botnet favourites, all HTTP: TR-069/TR-064 (7547), Huawei HG532 UPnP
+    // (37215), Realtek SDK UPnP (52869).
+    {7547, HTTP, {}, nullptr, 0},
+    {37215, HTTP, {}, nullptr, 0},
+    {52869, HTTP, {}, nullptr, 0},
+    {23, DIALOG,
+     {"\xff\xfb\x01\xff\xfb\x03\r\nDebian GNU/Linux 11\r\n\r\nnas login: ", "Password: ",
+      "\r\nLogin incorrect\r\n"},
+     nullptr, 0},
+    {21, DIALOG,
+     {"220 ProFTPD Server (Debian) ready.\r\n", "331 Password required.\r\n",
+      "530 Login incorrect.\r\n"},
+     nullptr, 0},
+    {25, DIALOG,
+     {"220 nas.lan ESMTP Exim 4.94.2 Debian\r\n", "250 nas.lan Hello\r\n", "250 OK\r\n",
+      "550 Relay not permitted\r\n"},
+     nullptr, 0},
+    {22, CAPTURE_ONLY, {"SSH-2.0-OpenSSH_8.4p1 Debian-5+deb11u3\r\n"}, nullptr, 0},
+    {5900, CAPTURE_ONLY, {"RFB 003.008\n"}, nullptr, 0},
+    {3306, CAPTURE_ONLY, {}, MYSQL_GREETING, sizeof(MYSQL_GREETING)},
+    // Conn speaks first: SMB negotiate, RDP connection request, TLS ClientHello.
+};
+
+static const Service FALLBACK = {0, CAPTURE_ONLY, {}, nullptr, 0};
+
+static const Service &serviceFor(int port) {
+  for (const Service &s : SERVICES)
+    if (s.port == port) return s;
+  return FALLBACK;
+}
+
+// ---- rows ----------------------------------------------------------------
+
+struct Row {
+  uint8_t sum = 0;
+  Row(const char *type) {
+    Serial.print("\r\n$");
+    put(type);
+  }
+  void put(const char *text) {
+    for (const char *p = text; *p; p++) sum ^= *p;
+    Serial.print(text);
+  }
+  void field(const char *text) {
+    put(",");
+    put(text);
+  }
+  void field(int n) {
+    char text[12];
+    snprintf(text, sizeof(text), "%d", n);
+    field(text);
+  }
+  void ip(const uint8_t a[4]) {
+    char text[16];
+    snprintf(text, sizeof(text), "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
+    field(text);
+  }
+  void hex(const uint8_t *buf, int len) {
+    put(",");
+    char pair[3];
+    for (int i = 0; i < len; i++) {
+      snprintf(pair, sizeof(pair), "%02X", buf[i]);
+      put(pair);
+    }
+  }
+  ~Row() {
+    char tail[8];
+    snprintf(tail, sizeof(tail), "*%02X\r\n", sum);
+    Serial.print(tail);
+  }
+};
+
+static int unhex(const char *hex, uint8_t *out, int max) {
+  int n = 0;
+  while (hex[0] && hex[1] && n < max) {
+    char pair[3] = {hex[0], hex[1], 0};
+    out[n++] = (uint8_t)strtol(pair, nullptr, 16);
+    hex += 2;
+  }
+  return n;
+}
+
+// ---- state ---------------------------------------------------------------
+
+
+static int ports[MAX_PORTS];
+static int listeners[MAX_PORTS];
+static Conn clients[MAX_CLIENTS];
+static int nextId = 1;
+static bool joined = false;
+static char ssid[33], password[65];
+static uint8_t ntpServer[4];
+
+static void sendText(Conn &c, const char *text) {
+  net_send(c.sock, (const uint8_t *)text, strlen(text));
+}
+
+static void finish(Conn &c, bool report) {
+  if (report) {
+    Row r("REQ");
+    r.field(c.id);
+    r.field(c.port);
+    r.ip(c.ip);
+    r.field(0);
+    r.hex(c.buf, c.len);
+  }
+  net_close(c.sock);
+  c.sock = -1;
+}
+
+// ---- listeners -----------------------------------------------------------
+
+static void setPorts(const int *wanted, int n) {
+  for (int i = 0; i < MAX_PORTS; i++) {
+    if (listeners[i] >= 0) net_close(listeners[i]);
+    listeners[i] = -1;
+    ports[i] = i < n ? wanted[i] : 0;
+  }
+  for (int i = 0; i < n && i < MAX_PORTS; i++) {
+    listeners[i] = net_listen(ports[i]);
+    Row r("LISTEN");
+    r.field(ports[i]);
+    r.field(listeners[i] >= 0 ? "ok" : "fail");
+  }
+}
+
+static void acceptClient(int index) {
+  uint8_t ip[4];
+  const int sock = net_accept(listeners[index], ip);
+  if (sock < 0) return;
+  Conn *c = nullptr;
+  for (Conn &slot : clients)
+    if (slot.sock < 0) c = &slot;
+  if (!c) {
+    net_close(sock);
+    Row r("BUSY");
+    r.field(ports[index]);
+    r.ip(ip);
+    return;
+  }
+  c->sock = sock;
+  c->port = ports[index];
+  c->service = &serviceFor(c->port);
+  memcpy(c->ip, ip, 4);
+  c->id = nextId++;
+  c->len = c->step = c->lineStart = 0;
+  c->waiting = false;
+  c->opened = c->lastByte = millis();
+
+  if (c->service->binary)
+    net_send(sock, c->service->binary, c->service->binaryLen);
+  else if (c->service->steps[0])
+    sendText(*c, c->service->steps[0]);
+  c->step = 1;
+}
+
+// ---- clients -------------------------------------------------------------
+
+static bool headComplete(const Conn &c) {
+  for (int i = 3; i < c.len; i++)
+    if (c.buf[i - 3] == '\r' && c.buf[i - 2] == '\n' && c.buf[i - 1] == '\r' && c.buf[i] == '\n')
+      return true;
+  return false;
+}
+
+// DIALOG: answer each complete line with the next step.
+static void advanceDialog(Conn &c) {
+  for (int i = c.lineStart; i < c.len; i++) {
+    if (c.buf[i] != '\n' && c.buf[i] != '\r') continue;
+    const bool empty = i == c.lineStart;
+    c.lineStart = i + 1;
+    if (empty) continue;  // \r\n pairs and telnet's bare \r
+    const char *next = c.step < 4 ? c.service->steps[c.step] : nullptr;
+    if (next) sendText(c, next);
+    c.step++;
+    if (c.step >= 4 || !c.service->steps[c.step]) {
+      finish(c, true);
+      return;
+    }
+  }
+}
+
+static void readClient(Conn &c) {
+  uint8_t chunk[256];
+  const int n = net_recv(c.sock, chunk, sizeof(chunk));
+  if (n == 0) {  // client closed
+    if (!c.waiting) finish(c, true);
+    return;
+  }
+  if (n < 0) return;
+  c.lastByte = millis();
+  const int room = CAPTURE - c.len;
+  const int keep = n < room ? n : room;
+  memcpy(c.buf + c.len, chunk, keep);
+  c.len += keep;
+
+  if (c.service->kind == DIALOG) {
+    advanceDialog(c);
+  } else if (c.service->kind == HTTP && !c.waiting && (headComplete(c) || c.len == CAPTURE)) {
+    c.waiting = true;
+    c.asked = millis();
+    Row r("REQ");
+    r.field(c.id);
+    r.field(c.port);
+    r.ip(c.ip);
+    r.field(1);
+    r.hex(c.buf, c.len);
+  } else if (c.len == CAPTURE && c.service->kind == CAPTURE_ONLY) {
+    finish(c, true);
+  }
+}
+
+static void checkTimeouts() {
+  const unsigned long now = millis();
+  for (Conn &c : clients) {
+    if (c.sock < 0) continue;
+    if (c.waiting) {
+      if (now - c.asked > ANSWER_MS) finish(c, false);  // main already has the request
+    } else if (now - c.lastByte > QUIET_MS || now - c.opened > LIFE_MS) {
+      finish(c, true);
+    }
+  }
+}
+
+// ---- commands from main ----------------------------------------------------
+
+static Conn *byId(int id) {
+  for (Conn &c : clients)
+    if (c.sock >= 0 && c.id == id) return &c;
+  return nullptr;
+}
+
+static void join() {
+  Row("WIFI").field("connecting");
+  for (int attempt = 0; attempt < 3 && !joined; attempt++) {
+    const int status = password[0] ? WiFi.begin(ssid, password) : WiFi.begin(ssid);
+    joined = status == WL_CONNECTED;
+    if (!joined) delay(2000);
+  }
+  if (!joined) {
+    Row("WIFI").field("failed");
+    return;
+  }
+  // Power save lets the radio doze through the router's beacons; the router then
+  // drops it ("no beacon for a long time"). A server has to stay awake.
+  WiFi.disablePowerSave();
+}
+
+// The link dropped: every socket is dead. Main sends $PORTS again after the next $IP.
+static void lost() {
+  joined = false;
+  for (Conn &c : clients)
+    if (c.sock >= 0) finish(c, true);
+  for (int i = 0; i < MAX_PORTS; i++) {
+    if (listeners[i] >= 0) net_close(listeners[i]);
+    listeners[i] = -1;
+  }
+  Row("WIFI").field("lost");
+}
+
+static void command(char *line) {
+  char *star = strchr(line, '*');
+  if (line[0] != '$' || !star) return;
+  uint8_t sum = 0;
+  for (char *p = line + 1; p < star; p++) sum ^= *p;
+  if (sum != strtol(star + 1, nullptr, 16)) return;
+  *star = 0;
+  char *type = line + 1;
+  char *rest = strchr(type, ',');
+  if (rest) *rest++ = 0;
+
+  if (!strcmp(type, "W") && rest && !ssid[0]) {
+    char *comma = strchr(rest, ',');
+    if (!comma) return;
+    *comma = 0;
+    ssid[unhex(rest, (uint8_t *)ssid, sizeof(ssid) - 1)] = 0;
+    password[unhex(comma + 1, (uint8_t *)password, sizeof(password) - 1)] = 0;
+    if (ssid[0]) join();
+  } else if (!strcmp(type, "PORTS") && rest) {
+    int wanted[MAX_PORTS], n = 0;
+    for (char *tok = strtok(rest, ","); tok && n < MAX_PORTS; tok = strtok(nullptr, ","))
+      wanted[n++] = atoi(tok);
+    setPorts(wanted, n);
+  } else if (!strcmp(type, "SEND") && rest) {
+    char *comma = strchr(rest, ',');
+    Conn *c = byId(atoi(rest));
+    if (!c || !comma) return;
+    uint8_t out[700];
+    const int n = unhex(comma + 1, out, sizeof(out));
+    net_send(c->sock, out, n);
+    c->asked = millis();
+  } else if (!strcmp(type, "CLOSE") && rest) {
+    Conn *c = byId(atoi(rest));
+    if (c) finish(*c, false);
+  }
+}
+
+static void readCommands() {
+  static char line[1600];
+  static int n = 0;
+  while (Serial.available()) {
+    const char c = Serial.read();
+    if (c != '\n' && c != '\r') {
+      if (n < (int)sizeof(line) - 1) line[n++] = c;
+      continue;
+    }
+    line[n] = 0;
+    if (n) command(line);
+    n = 0;
+  }
+}
+
+// ---- time and status -------------------------------------------------------
+
+static void reportIp() {
+  IPAddress ip = WiFi.localIP();
+  const uint8_t a[4] = {ip[0], ip[1], ip[2], ip[3]};
+  Row("IP").ip(a);
+}
+
+static bool reportTime() {
+  IPAddress server;
+  if (!ntpServer[0] && WiFi.hostByName("pool.ntp.org", server) == 1)
+    for (int i = 0; i < 4; i++) ntpServer[i] = server[i];
+  if (!ntpServer[0]) {
+    Row("ERR").field("ntp dns");
+    return false;
+  }
+  const long epoch = net_ntp(ntpServer);
+  if (epoch > 0) {
+    Row("TIME").field((int)epoch);
+    return true;
+  }
+  ntpServer[0] = 0;  // look the name up again next time
+  Row("ERR").field("ntp no answer");
+  return false;
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+  for (int i = 0; i < MAX_PORTS; i++) listeners[i] = -1;
+}
+
+void loop() {
+  static unsigned long lastReady = 0, lastJoin = 0, lastIp = 0, lastTime = 0, lastCheck = 0;
+  static bool haveTime = false;
+  readCommands();
+
+  if (!joined) {
+    if (!ssid[0]) {
+      if (millis() - lastReady > 2000) {
+        lastReady = millis();
+        Row("READY");
+      }
+    } else if (!lastJoin || millis() - lastJoin > 10000) {
+      join();  // lost the link earlier: rejoin with the credentials we have
+      lastJoin = millis();
+      lastIp = lastTime = 0;
+    }
+    delay(10);
+    return;
+  }
+  if (millis() - lastCheck > 3000) {
+    lastCheck = millis();
+    if (WiFi.status() != WL_CONNECTED) {
+      lost();
+      lastJoin = millis();
+      return;
+    }
+  }
+  if (!lastIp || millis() - lastIp > 30000) {
+    lastIp = millis();
+    reportIp();
+  }
+  // Until NTP answers once, retry every minute; then hourly.
+  if (!lastTime || millis() - lastTime > (haveTime ? 3600000UL : 60000UL)) {
+    lastTime = millis();
+    haveTime = reportTime() || haveTime;
+  }
+
+  int socks[MAX_PORTS + MAX_CLIENTS];
+  uint8_t ready[MAX_PORTS + MAX_CLIENTS];
+  for (int i = 0; i < MAX_PORTS; i++) socks[i] = listeners[i];
+  for (int i = 0; i < MAX_CLIENTS; i++) socks[MAX_PORTS + i] = clients[i].sock;
+  if (net_wait(socks, ready, MAX_PORTS + MAX_CLIENTS, 5) > 0) {
+    for (int i = 0; i < MAX_CLIENTS; i++)
+      if (ready[MAX_PORTS + i] && clients[i].sock >= 0) readClient(clients[i]);
+    for (int i = 0; i < MAX_PORTS; i++)
+      if (ready[i]) acceptClient(i);
+  }
+  checkTimeouts();
+}

@@ -1,0 +1,95 @@
+# watchgoose
+
+> In 390 BC the Gauls climbed the Capitoline Hill of Rome by night. They moved so
+> quietly that not even the dogs woke. But the hill was also home to the geese
+> sacred to Juno, which the starving garrison had refused to eat. The geese heard
+> the climbers, honked and flapped, and woke Marcus Manlius, who threw the first
+> Gaul off the wall. Rome's citadel held. (Livy, *History of Rome*, book 5.)
+>
+> Geese have guarded farms ever since: they notice everything, they are loud about
+> it, and they cannot be bribed. Anyone who has met a Canada goose knows you do not
+> walk past one unannounced.
+
+watchgoose is that goose for your network. It is a small, cheap device that sits on
+your LAN pretending to be a vulnerable server, router or camera. Nothing on your
+network has a reason to talk to it, so whoever does is scanning or attacking. The
+goose recognises known attacks, honks (buzzer), shows them on its screen and writes
+every attempt to its SD card.
+
+## What it does
+
+- Pretends to be several machines at once: an old Apache, a Telnet/SSH/FTP box, an
+  ISP router's TR-069 and UPnP services (the ports Mirai-family botnets go for).
+- Recognises 398 attacks: every exploited CVE (CISA KEV) with a usable public
+  detection template, plus hand-written traps for attack families (Log4Shell,
+  Shellshock, path traversal, command injection, router botnets, web shells...).
+- Answers like the vulnerable product would, so an attacker moves on to the next
+  step, and records that too.
+- Logs each event as one JSON line: time, source, port, traps hit, request, user
+  agent, captured credentials.
+- Rotates which ports are open, and keeps a port open while it is being attacked.
+- Traps are data on the SD card, not firmware: new ones are a file copy away.
+
+It only listens and answers. It never scans, attacks or calls anyone back.
+
+## Boards
+
+| Board | Status |
+|---|---|
+| Seeed Wio Terminal (SAMD51 + RTL8720DN) | working |
+| Cheap Yellow Display, ESP32-2432S028R | planned |
+
+## Setting up a Wio Terminal
+
+You need a microSD card (FAT32), the Wio Terminal, and a Linux machine for now.
+
+1. **Toolchain.** Install arduino-cli 1.x, the cores `Seeeduino:samd@1.8.6`
+   (index `https://files.seeedstudio.com/arduino/package_seeeduino_boards_index.json`)
+   and `realtek:AmebaD@3.0.5`, the libraries `Seeed Arduino FS` and `ArduinoJson`,
+   and clone https://github.com/Seeed-Studio/ambd_flash_tool with a Python venv
+   holding `pyserial click colorama`. `boards/wio/flash.sh` expects all of it in
+   `../.toolchain` (or set `TOOLCHAIN`).
+2. **SD card.** Copy `sdcard/config/` and `sdcard/cves/bundle.jsonl` +
+   `manifest.json` to the card. Create `config/wifi.json` from `wifi.example.json`
+   with your network's name and password. Set your time zone in
+   `config/honeypot.json` (POSIX TZ string, e.g. `"CST6"`).
+3. **Flash.** Connect the Wio by USB and run `boards/wio/flash.sh`. This replaces
+   the Wi-Fi chip's factory firmware and the main sketch.
+4. **Watch.** The screen shows the goose's IP address. Try
+   `curl http://<ip>/.env` from another machine.
+
+Later trap updates go over USB without removing the card:
+`python3 tools/sdpush.py sdcard/cves/bundle.jsonl:/cves/bundle.jsonl`.
+
+## Repository
+
+```
+core/        board-independent logic
+boards/wio/  Wio Terminal firmware (two chips) and flash script
+sdcard/      SD card contents: config examples, traps
+tools/       trap generator, USB upload
+tests/       trap matcher tests that run on a PC
+docs/        design notes
+```
+
+How it works, the trap format and what we learned about the hardware:
+[docs/DESIGN.md](docs/DESIGN.md).
+
+## Credits
+
+- Trap requests are derived from
+  [projectdiscovery/nuclei-templates](https://github.com/projectdiscovery/nuclei-templates)
+  (MIT License, Copyright (c) 2025 ProjectDiscovery, Inc.; full text in
+  [docs/licenses/nuclei-templates.md](docs/licenses/nuclei-templates.md)).
+- The list of exploited vulnerabilities comes from CISA's
+  [Known Exploited Vulnerabilities catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog).
+
+## Use it responsibly
+
+Put it on networks you own or are allowed to monitor. Exposing it to the internet
+invites real attacks: understand what that means before you forward a port to it.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The trap data derived from nuclei-templates keeps its
+own MIT notice (see Credits).

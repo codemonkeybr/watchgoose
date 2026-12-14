@@ -1,0 +1,8 @@
+# Downloaded sources for the trap generator
+.cache/
+# Build output
+boards/*/dist/
+boards/*/.build/
+__pycache__/
+# Wi-Fi credentials live only on the SD card
+**/config/wifi.json

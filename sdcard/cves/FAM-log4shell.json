@@ -1,0 +1,1 @@
+{"family":true,"format":1,"id":"FAM-log4shell","match":[{"all":[{"contains":"${jndi:","in":"any","nocase":true}]},{"all":[{"contains":"${${","in":"any","nocase":true}]},{"all":[{"contains":"%24%7Bjndi:","in":"any","nocase":true}]}],"service":"http","severity":"critical","source":"manual","title":"Log4Shell-style JNDI injection (CVE-2021-44228 and relatives)"}
