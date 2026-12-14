@@ -20,6 +20,7 @@ enum UiInput : uint8_t {
   IN_ACK,      // acknowledge the alarm, reset tripped breakers
   IN_MUTE,     // buzzer on/off
   IN_DISPLAY,  // screen on/off
+  IN_HOME,     // back to the breakers
 };
 
 enum BootStep : uint8_t { BOOT_SD, BOOT_CONFIG, BOOT_TRAPS, BOOT_WIFI, BOOT_TIME, BOOT_PORTS, BOOT_STEPS };
@@ -79,3 +80,6 @@ bool uiAlarmActive();
 bool uiDisplayOn();  // false while the screen sleeps (the next input only wakes it)
 // How the screens name the keys for display, mute and acknowledge (Wio: C, B, A).
 void uiSetKeyLabels(const char *display, const char *mute, const char *ack);
+// Turn the screen off after this long without input; 0 (the default) = never. An alarm
+// always turns it on.
+void uiSetSleep(unsigned long ms);

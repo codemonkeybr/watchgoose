@@ -48,7 +48,7 @@ static void (*setBacklight)(bool);
 static Screen screen = SCR_BOOT;
 static bool displayOn = true;
 static unsigned long lastInputMs = 0;
-static const unsigned long DISPLAY_IDLE_MS = 3UL * 60 * 1000;
+static unsigned long sleepMs = 0;  // 0 = the screen stays on
 
 static char name[32] = "watchgoose";
 static char ip[16] = "";
@@ -104,6 +104,8 @@ static uint16_t noticeColor = TEXT;
 static unsigned long noticeUntil = 0;
 
 static const char *keyDisplay = "C", *keyMute = "B", *keyAck = "A";
+
+void uiSetSleep(unsigned long ms) { sleepMs = ms; }
 
 void uiSetKeyLabels(const char *display, const char *mute, const char *ack) {
   keyDisplay = display;
@@ -434,7 +436,7 @@ static void drawLastCapture() {
       break;
     }
   }
-  drawGoose(0, y - 2, 2, alarm, BG);
+  drawGoose(2, y - 2, 2, alarm, BG);  // the screen bezel hides the first pixels
   useFont(1);
   text("LAST CAPTURE", 76, y + 2, DIM);
   char s[64];
@@ -454,7 +456,7 @@ static void drawLastCapture() {
     fit(notice, s, sizeof(s), W - 170);
     text(s, W - 6, y + 2, noticeColor, TR_DATUM);
   } else {
-    snprintf(s, sizeof(s), "%d events, %d on traps", sys.events, sys.hits);
+    snprintf(s, sizeof(s), "%d event%s, %d on traps", sys.events, sys.events == 1 ? "" : "s", sys.hits);
     text(s, W - 6, y + 2, sys.hits ? AMBER : DIM, TR_DATUM);
   }
 }
@@ -728,7 +730,7 @@ static void drawScreen() {
   switch (screen) {
     case SCR_BREAKERS:
       drawBreakers();
-      snprintf(hint, sizeof(hint), "%s screen  %s mute  %s reset breakers", keyDisplay, keyMute, keyAck);
+      snprintf(hint, sizeof(hint), "%s hold: screen off  %s mute  %s reset", keyDisplay, keyMute, keyAck);
       break;
     case SCR_HISTORY:
       drawHistory();
@@ -744,7 +746,7 @@ static void drawScreen() {
       break;
     default:
       drawSystem();
-      snprintf(hint, sizeof(hint), "%s screen  %s mute", keyDisplay, keyMute);
+      snprintf(hint, sizeof(hint), "%s home  %s mute", keyDisplay, keyMute);
       break;
   }
   drawBottom(hint);
@@ -923,6 +925,10 @@ void uiInput(UiInput in) {
     return;
   }
   if (screen == SCR_BOOT) return;
+  if (in == IN_HOME) {
+    if (screen != SCR_BREAKERS) show(SCR_BREAKERS);
+    return;
+  }
   if (in == IN_ACK) {  // reset tripped breakers
     for (int i = 0; i < nBreakers; i++)
       if (breakers[i].state) breakers[i].state = 0;
@@ -1005,7 +1011,7 @@ void uiLoop() {
       drawLastCapture();
     }
   }
-  if (displayOn && now - lastInputMs > DISPLAY_IDLE_MS) {
+  if (sleepMs && displayOn && now - lastInputMs > sleepMs) {
     displayOn = false;
     if (setBacklight) setBacklight(false);
   }

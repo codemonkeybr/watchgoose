@@ -87,6 +87,7 @@ static void loadConfig() {
     rotateMs = (doc["rotate_minutes"] | 10) * 60000UL;
     holdMs = (doc["hold_minutes"] | 10) * 60000UL;
     utcOffset = (doc["utc_offset_minutes"] | 0) * 60L;
+    uiSetSleep((doc["screen_sleep_minutes"] | 0) * 60000UL);
     strlcpy(nodeName, doc["name"] | "", sizeof(nodeName));
     if (doc["update_url"].is<const char *>()) strlcpy(updateUrl, doc["update_url"], sizeof(updateUrl));
     updateEveryMs = (doc["update_hours"] | 24) * 3600000UL;
@@ -899,7 +900,7 @@ void setup() {
 //   !end                      close; answers "#DONE <bytes> <crc32 hex>", then renames
 //                             <file>.part to <file> (replacing it)
 //   !mkdir <dir>   !rm <file>   !rotate [port]   !update   !reboot   !shot (screenshot)
-//   !key left|right|up|down|press|a|b|c (press a key)
+//   !key left|right|up|down|press|a|b|c|hold-c (press a key)
 // tools/sdpush.py drives !put/!data/!end from the PC.
 static File upload;
 static char uploadPath[64];
@@ -945,9 +946,9 @@ static bool uploadCommand(const char *cmd, char *arg) {
     Serial.printf("#DONE %lu %08lx%s\r\n", (unsigned long)uploadBytes, (unsigned long)uploadCrc,
                   renamed ? "" : " (rename failed)");
   } else if (!strcmp(cmd, "key") && arg) {  // !key left|right|up|down|press|a|b|c: press a key
-    const char *names[] = {"left", "right", "up", "down", "press", "a", "b", "c"};
-    const UiInput inputs[] = {IN_LEFT, IN_RIGHT, IN_UP, IN_DOWN, IN_PRESS, IN_ACK, IN_MUTE, IN_DISPLAY};
-    for (int i = 0; i < 8; i++)
+    const char *names[] = {"left", "right", "up", "down", "press", "a", "b", "c", "hold-c"};
+    const UiInput inputs[] = {IN_LEFT, IN_RIGHT, IN_UP, IN_DOWN, IN_PRESS, IN_ACK, IN_MUTE, IN_HOME, IN_DISPLAY};
+    for (int i = 0; i < 9; i++)
       if (!strcmp(arg, names[i])) {
         if (inputs[i] == IN_MUTE && uiDisplayOn()) {
           muted = !muted;
@@ -1059,7 +1060,20 @@ void loop() {
   readRadio();
   readUsb();
 
-  if (pressed(WIO_KEY_C)) uiInput(IN_DISPLAY);
+  // C: a tap goes home; held for 2 s it turns the screen off (any key or alarm wakes it).
+  static unsigned long cDown = 0;
+  static bool cHeld = false;
+  const bool c = digitalRead(WIO_KEY_C) == LOW;
+  if (c && !cDown) {
+    cDown = millis();
+    cHeld = false;
+  } else if (c && !cHeld && millis() - cDown >= 2000) {
+    cHeld = true;
+    uiInput(IN_DISPLAY);
+  } else if (!c && cDown) {
+    if (!cHeld && millis() - cDown > 30) uiInput(IN_HOME);
+    cDown = 0;
+  }
   if (pressed(WIO_KEY_B)) {
     if (uiDisplayOn()) {
       muted = !muted;

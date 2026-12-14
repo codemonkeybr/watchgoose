@@ -118,8 +118,9 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
   from where, when) until acknowledged or for a minute; the breaker stays tripped
   until reset.
 - Wio keys: joystick left/right = screen, up/down/press = history; top keys
-  C = screen on/off, B = mute, A = acknowledge / reset breakers. The screen sleeps after
-  3 minutes without input and wakes on any key or alarm.
+  C = back to the breakers (held 2 s: screen off), B = mute, A = acknowledge / reset
+  breakers. The screen stays on unless `screen_sleep_minutes` is set in
+  `/config/honeypot.json`; any key or alarm turns it back on.
 
 `tools/screenshot.py` saves the screen over USB (`!shot`), and `!key <name>` presses a
 key: together they let a test drive the screens without touching the board.
@@ -131,6 +132,7 @@ key: together they let a test drive the screens without touching the board.
 /config/alerts.json    optional, secret: remote alert targets (see Remote alerts;
                        example in sdcard/config/alerts.example.json)
 /config/honeypot.json  optional: name, fixed/rotate ports, rotate_minutes, hold_minutes,
+                       screen_sleep_minutes (0 = never, the default),
                        timezone (POSIX TZ, e.g. "CST6") or utc_offset_minutes
 /cves/bundle.jsonl     every trap, one per line: what the device loads (seconds, not
                        the ~1 minute that opening every file takes on FAT)
