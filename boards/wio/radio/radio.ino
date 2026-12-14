@@ -5,7 +5,7 @@
 // Rows (both directions):  $TYPE,field,...*XX   XX = XOR of the bytes between $ and *
 //   radio -> main  $READY                         waiting for credentials (every 2 s)
 //                  $WIFI,connecting|failed|lost
-//                  $IP,a.b.c.d,heap               joined (repeated every 30 s); free heap
+//                  $IP,a.b.c.d,heap,rssi          joined (repeated every 30 s); free heap, dBm
 //                  $TIME,epoch                    from NTP (hourly)
 //                  $LISTEN,port,ok|fail           after every $PORTS
 //                  $REQ,id,port,ip,wait,hex       what a client sent; wait=1: main must
@@ -672,6 +672,7 @@ static void reportIp() {
   Row r("IP");
   r.ip(a);
   r.field((int)os_get_free_heap_size_arduino());  // free heap, to spot leaks
+  r.field((int)WiFi.RSSI());
 }
 
 static bool reportTime() {

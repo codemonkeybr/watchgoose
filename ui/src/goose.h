@@ -1,0 +1,67 @@
+// The watchgoose mascot: a Canada goose facing left, as pixel art.
+// K black, W white, B brown back, D dark wing, L light breast, E eye, O open mouth,
+// . transparent. ui.cpp adds a grey outline so the black head shows on dark screens.
+#pragma once
+
+static const int GOOSE_W = 32;
+static const int GOOSE_H = 27;
+
+static const char *const GOOSE_IDLE[GOOSE_H] = {
+    "................................",
+    "....KKKK........................",
+    "...KKKKKK.......................",
+    "..KKEKKKKK......................",
+    "KKKKKKKWKK......................",
+    "KKKKKKWWWK......................",
+    "...KKWWWWK......................",
+    ".....WWWKK......................",
+    "......KKKK......................",
+    ".......KKK......................",
+    ".......KKK......................",
+    ".......KKK......................",
+    ".......KKK......................",
+    ".......KKKK.....................",
+    "......LKKKLL..........DDD.......",
+    ".....LLLKLLLLBBBBBBBDDDDDKK.....",
+    "....LLLLLLLLBBBBBBDDDDDDDDKK....",
+    "....LLLLLLLLBBBBDDDDDDDDDDKKK...",
+    "....LLLLLLLLBBBDDDDDDDDDDDKKKK..",
+    ".....LLLLLLLBBBBDDDDDDDDDDKKK...",
+    "......LLLLLLBBBBBBDDDDDDDWWW....",
+    ".......LLLLLLLBBBBBBBBBBWWW.....",
+    "........WWWLLLLLLLBBBBWWW.......",
+    "..........WWWWWWWWWWWWW.........",
+    "..............KK...KK...........",
+    "..............KK...KK...........",
+    ".............KKK..KKK...........",
+};
+
+static const char *const GOOSE_HONK[GOOSE_H] = {
+    "................................",
+    "....KKKK........................",
+    "K..KKKKKK.......................",
+    "KK.KKEKKKK......................",
+    ".OOOKKKWKK......................",
+    "KKKKKKWWWK......................",
+    "...KKWWWWK......................",
+    ".....WWWKK......................",
+    "......KKKK......................",
+    ".......KKK......................",
+    ".......KKK......................",
+    ".......KKK......................",
+    ".......KKK......................",
+    ".......KKKK.....................",
+    "......LKKKLL..........DDD.......",
+    ".....LLLKLLLLBBBBBBBDDDDDKK.....",
+    "....LLLLLLLLBBBBBBDDDDDDDDKK....",
+    "....LLLLLLLLBBBBDDDDDDDDDDKKK...",
+    "....LLLLLLLLBBBDDDDDDDDDDDKKKK..",
+    ".....LLLLLLLBBBBDDDDDDDDDDKKK...",
+    "......LLLLLLBBBBBBDDDDDDDWWW....",
+    ".......LLLLLLLBBBBBBBBBBWWW.....",
+    "........WWWLLLLLLLBBBBWWW.......",
+    "..........WWWWWWWWWWWWW.........",
+    "..............KK...KK...........",
+    "..............KK...KK...........",
+    ".............KKK..KKK...........",
+};

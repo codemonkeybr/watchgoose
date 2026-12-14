@@ -16,12 +16,12 @@
 #include "traps.h"
 #include "update.h"
 #include "update_key.h"
+#include "ui.h"
 
 static_assert(SERIAL_BUFFER_SIZE >= 2048, "build with boards/wio/flash.sh (bigger serial buffer)");
 
 static const int CAPTURE = 768;    // the radio never sends more per request
 static const int CHUNK = 300;      // reply bytes per $SEND row
-static const int RECENT = 7;
 static const int MAX_HITS = 4;
 // Persona per port: what the Server header claims to be.
 static const char *serverFor(int port) {
@@ -51,6 +51,7 @@ static unsigned long rotateMs = 10UL * 60 * 1000;
 static unsigned long holdMs = 10UL * 60 * 1000;
 // Screen clock only; logs are always UTC. "timezone" (POSIX TZ, with summer-time
 // rules) wins over a fixed "utc_offset_minutes".
+static char nodeName[32] = "";  // honeypot.json "name", else alerts.json "name"
 static long utcOffset = 0;  // seconds
 // Where signed trap updates are published (update.json, update.sig, bundle.jsonl).
 static char updateUrl[160] =
@@ -86,6 +87,7 @@ static void loadConfig() {
     rotateMs = (doc["rotate_minutes"] | 10) * 60000UL;
     holdMs = (doc["hold_minutes"] | 10) * 60000UL;
     utcOffset = (doc["utc_offset_minutes"] | 0) * 60L;
+    strlcpy(nodeName, doc["name"] | "", sizeof(nodeName));
     if (doc["update_url"].is<const char *>()) strlcpy(updateUrl, doc["update_url"], sizeof(updateUrl));
     updateEveryMs = (doc["update_hours"] | 24) * 3600000UL;
     const char *zone = doc["timezone"];  // e.g. "CST6": UTC-6 all year
@@ -116,7 +118,7 @@ static void formatTime(char *out, size_t size, const char *format, bool local) {
   strftime(out, size, format, &tm);
 }
 
-// ---- screen --------------------------------------------------------------------
+// ---- state shown on screen ---------------------------------------------------------
 
 static bool joined = false, muted = false;
 static char ip[16] = "";
@@ -127,79 +129,14 @@ static unsigned long lastRotate = 0;
 static unsigned long lastRotatingHit = 0;  // 0: no traffic since it opened
 
 static bool held() { return lastRotatingHit && millis() - lastRotatingHit < holdMs; }
+static char lastUpdate[40] = "";
+static long radioHeap = -1;
+static unsigned long bootReadyAt = 0;  // when to leave the boot screen
+static int rssi = 0;
 
-struct Line {
-  char text[54];
-  uint16_t color;
-};
-static Line recent[RECENT];
+// Screens: ui/ (shared with the CYD). This board feeds it and maps its keys.
+static void backlight(bool on) { digitalWrite(LCD_BACKLIGHT, on ? HIGH : LOW); }
 
-static void text(int x, int y, const char *s, uint16_t fg, uint16_t bg = TFT_BLACK, int font = 2,
-                 int pad = 320) {
-  tft.setTextColor(fg, bg);
-  tft.setTextPadding(pad);
-  tft.drawString(s, x, y, font);
-}
-
-static uint16_t severityColor(Severity s) {
-  switch (s) {
-    case SEV_CRITICAL: return TFT_RED;
-    case SEV_HIGH: return TFT_ORANGE;
-    case SEV_MEDIUM: return TFT_YELLOW;
-    default: return TFT_CYAN;
-  }
-}
-
-static void drawHeader() {
-  char clock[24] = "--:--";  // until NTP answers
-  if (now()) formatTime(clock, sizeof(clock), "%H:%M", true);
-  char s[64];
-  snprintf(s, sizeof(s), "WATCHGOOSE  %d traps%s", trapsCount(), muted ? "  (muted)" : "");
-  text(4, 4, s, TFT_CYAN, TFT_BLACK, 2, 270);
-  tft.setTextDatum(TR_DATUM);
-  text(316, 4, clock, TFT_WHITE, TFT_BLACK, 2, 50);
-  tft.setTextDatum(TL_DATUM);
-}
-
-static void drawStatus() {
-  char s[64];
-  if (!sdOk)
-    text(4, 24, "SD card not found", TFT_RED, TFT_BLACK, 4);
-  else if (!haveCredentials)
-    text(4, 24, "no /config/wifi.json", TFT_RED, TFT_BLACK, 4);
-  else if (!joined) {
-    snprintf(s, sizeof(s), "joining %s...", ssid);
-    text(4, 24, s, TFT_YELLOW, TFT_BLACK, 4);
-  } else
-    text(4, 24, ip, TFT_WHITE, TFT_BLACK, 4);
-
-  if (joined && rotateMs && nRotate && held()) {
-    snprintf(s, sizeof(s), "ports %s   held: under attack", portText);
-  } else if (joined && rotateMs && nRotate) {
-    const unsigned long left = (rotateMs - (millis() - lastRotate)) / 60000 + 1;
-    snprintf(s, sizeof(s), "ports %s   next in %lu min", portText, left);
-  } else {
-    snprintf(s, sizeof(s), "ports %s", portText);
-  }
-  text(4, 54, s, TFT_LIGHTGREY);
-  snprintf(s, sizeof(s), "events %d   trap hits %d   dropped %d", events, hitsTotal, dropped);
-  text(4, 72, s, TFT_LIGHTGREY);
-}
-
-static void drawAlert(const char *s, uint16_t bg) {
-  text(0, 92, s, TFT_WHITE, bg, 2);
-}
-
-static void drawRecent() {
-  for (int i = 0; i < RECENT; i++) text(4, 114 + i * 18, recent[i].text, recent[i].color);
-}
-
-static void pushRecent(const char *s, uint16_t color) {
-  for (int i = RECENT - 1; i > 0; i--) recent[i] = recent[i - 1];
-  strlcpy(recent[0].text, s, sizeof(recent[0].text));
-  recent[0].color = color;
-  drawRecent();
-}
 
 // ---- buzzer --------------------------------------------------------------------
 
@@ -258,6 +195,12 @@ static void sendPorts() {
     strlcat(portText, p, sizeof(portText));
   }
   sendRow(body);
+  uint16_t shown[4];
+  int n = 0;
+  for (int i = 0; i < nFixed && n < 4; i++) shown[n++] = fixedPorts[i];
+  const int rotating = nRotate ? n : -1;
+  if (nRotate && n < 4) shown[n++] = rotatePorts[rotateIndex % nRotate];
+  uiSetPorts(shown, n, rotating, nRotate > 1 ? rotatePorts[(rotateIndex + 1) % nRotate] : 0);
 }
 
 static void sendReply(int id, const char *reply, int len) {
@@ -411,29 +354,21 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
   logEvent(ev);
   queueAlert(ae);
 
-  // Screen: "12:03 80  192.168.1.9  CVE-2021-41773"
-  char clock[8] = "--:--";
-  if (now()) formatTime(clock, sizeof(clock), "%H:%M", true);
-  char what[40];
-  if (nHits) {
-    strlcpy(what, trapId(hits[0]), sizeof(what));
-  } else if (r.methodLen) {
-    char path[32];
-    printable(path, sizeof(path), r.path, min(r.pathLen, 24));
-    snprintf(what, sizeof(what), "%.*s %s", min(r.methodLen, 7), r.method, path);
-  } else {
-    snprintf(what, sizeof(what), "%s, %d bytes", serviceName(port), len);
-  }
-  char line[64];
-  snprintf(line, sizeof(line), "%s %-4d %-15s %s", clock, port, from, what);
-  pushRecent(line, nHits ? severityColor(worst) : TFT_DARKGREY);
-
-  if (nHits) {
-    snprintf(line, sizeof(line), " %s %s", severityName(worst), ae.title[0] ? ae.title : trapId(hits[0]));
-    drawAlert(line, worst >= SEV_HIGH ? TFT_RED : TFT_NAVY);
-    beep(worst);
-  }
-  drawStatus();
+  UiEvent ue = {};
+  if (now()) formatTime(ue.clock, sizeof(ue.clock), "%H:%M", true);
+  strlcpy(ue.src, from, sizeof(ue.src));
+  ue.port = port;
+  strlcpy(ue.service, serviceName(port), sizeof(ue.service));
+  ue.severity = ae.severity;
+  strlcpy(ue.trap, ae.trap, sizeof(ue.trap));
+  strlcpy(ue.title, ae.title, sizeof(ue.title));
+  strlcpy(ue.method, ae.method, sizeof(ue.method));
+  strlcpy(ue.path, ae.path, sizeof(ue.path));
+  strlcpy(ue.userAgent, ae.userAgent, sizeof(ue.userAgent));
+  strlcpy(ue.user, ae.user, sizeof(ue.user));
+  strlcpy(ue.pass, ae.pass, sizeof(ue.pass));
+  uiEvent(ue);
+  if (nHits) beep(worst);
 }
 
 // ---- online trap updates ------------------------------------------------------
@@ -504,7 +439,8 @@ static void updateFinish(const char *result, uint16_t color) {
   logEvent(ev);
   char line[60];
   snprintf(line, sizeof(line), "traps update: %s", result);
-  pushRecent(line, color);
+  uiNotice(line, color);
+  strlcpy(lastUpdate, result, sizeof(lastUpdate));
   up.stage = UP_IDLE;
   nextUpdateAt = updateEveryMs ? millis() + updateEveryMs : 0;
 }
@@ -550,8 +486,7 @@ static void updateInstall() {
     f.close();
   }
   installedVersion = up.info.version;
-  trapsLoad(loadingProgress);
-  drawHeader();
+  trapsLoad(nullptr);
   char result[48];
   snprintf(result, sizeof(result), "installed v%lu, %d traps", (unsigned long)installedVersion,
            trapsCount());
@@ -805,14 +740,17 @@ static void handleRow(char *row) {
       stamp(ev);
       ev["event"] = "wifi_lost";
       logEvent(ev);
-      pushRecent("Wi-Fi lost, rejoining", TFT_ORANGE);
+      uiNotice("Wi-Fi lost, rejoining", TFT_ORANGE);
     }
-    if (!strcmp(fields[1], "failed")) {
-      text(4, 24, "Wi-Fi join failed", TFT_RED, TFT_BLACK, 4);
-      return;
-    }
+    uiSetNetwork(false, ip);
+    if (!strcmp(fields[1], "failed")) uiBootStep(BOOT_WIFI, STEP_FAIL, "could not join");
   } else if (!strcmp(type, "IP") && n > 1) {
+    if (n > 2) radioHeap = atol(fields[2]);
+    if (n > 3) rssi = atoi(fields[3]);
     if (!joined || strcmp(ip, fields[1])) {
+      uiBootStep(BOOT_WIFI, STEP_OK, fields[1]);
+      uiBootStep(BOOT_PORTS, STEP_BUSY, "opening");
+      if (!now()) uiBootStep(BOOT_TIME, STEP_BUSY, "asking NTP");
       strlcpy(ip, fields[1], sizeof(ip));
       joined = true;
       lastRotate = millis();
@@ -823,15 +761,22 @@ static void handleRow(char *row) {
       ev["event"] = "joined";
       ev["ip"] = ip;
       logEvent(ev);
+      uiSetNetwork(true, ip);
     }
   } else if (!strcmp(type, "TIME") && n > 1) {
     epochAtBoot = atol(fields[1]) - millis() / 1000;
-    drawHeader();
+    char hhmm[8];
+    formatTime(hhmm, sizeof(hhmm), "%H:%M", true);
+    uiBootStep(BOOT_TIME, STEP_OK, hhmm);
   } else if (!strcmp(type, "LISTEN") && n > 2) {
+    static int opened = 0;
     if (strcmp(fields[2], "ok")) {
       char s[40];
       snprintf(s, sizeof(s), "port %s could not open", fields[1]);
-      pushRecent(s, TFT_ORANGE);
+      uiNotice(s, TFT_ORANGE);
+    } else if (++opened >= nFixed + (nRotate ? 1 : 0)) {
+      uiBootStep(BOOT_PORTS, STEP_OK, portText);
+      bootReadyAt = millis() + 1500;  // let the finished checklist show for a moment
     }
   } else if (!strcmp(type, "REQ") && n > 4) {
     handleRequest(atoi(fields[1]), atoi(fields[2]), fields[3], atoi(fields[4]), n > 5 ? fields[5] : "");
@@ -850,7 +795,6 @@ static void handleRow(char *row) {
     ev["port"] = atoi(fields[1]);
     logEvent(ev);
   }
-  drawStatus();
 }
 
 static void readRadio() {
@@ -872,9 +816,9 @@ static void readRadio() {
 // ---- main loop -------------------------------------------------------------------------
 
 static void loadingProgress(int loaded) {
-  char s[40];
-  snprintf(s, sizeof(s), "loading traps... %d", loaded);
-  text(4, 54, s, TFT_LIGHTGREY);
+  char s[16];
+  snprintf(s, sizeof(s), "%d", loaded);
+  uiBootStep(BOOT_TRAPS, STEP_BUSY, s);
 }
 
 static bool pressed(int pin) {
@@ -889,26 +833,45 @@ static bool pressed(int pin) {
 
 void setup() {
   Serial.begin(115200);
-  pinMode(WIO_KEY_C, INPUT_PULLUP);
+  for (int pin : {WIO_KEY_A, WIO_KEY_B, WIO_KEY_C, WIO_5S_UP, WIO_5S_DOWN, WIO_5S_LEFT, WIO_5S_RIGHT,
+                  WIO_5S_PRESS})
+    pinMode(pin, INPUT_PULLUP);
   pinMode(WIO_BUZZER, OUTPUT);
+  pinMode(LCD_BACKLIGHT, OUTPUT);
+  backlight(true);
   tft.begin();
-  tft.setRotation(3);
-  tft.fillScreen(TFT_BLACK);
-  tft.setTextDatum(TL_DATUM);
+  uiSetKeyLabels("C", "B", "A");
+  uiBegin(tft, backlight);
 
   // Hold the radio in reset while the traps load, so its rows do not pile up.
   pinMode(RTL8720D_CHIP_PU, OUTPUT);
   digitalWrite(RTL8720D_CHIP_PU, LOW);
 
+  uiBootStep(BOOT_SD, STEP_BUSY, "");
   loadConfig();
-  drawHeader();
-  drawStatus();
-  if (sdOk) trapsLoad(loadingProgress);
-  drawHeader();
-  drawStatus();
-  char s[48];
-  snprintf(s, sizeof(s), " %d traps loaded, %d KB RAM", trapsCount(), (int)(trapsMemory() / 1024));
-  drawAlert(s, TFT_NAVY);
+  uiBootStep(BOOT_SD, sdOk ? STEP_OK : STEP_FAIL, sdOk ? "" : "no card");
+  if (!sdOk) {
+    uiBootStep(BOOT_CONFIG, STEP_SKIP, "");
+  } else {
+    char s[48];
+    if (alertsOn) snprintf(s, sizeof(s), "%s, %d alert%s", haveCredentials ? "Wi-Fi" : "no Wi-Fi", alertCfg.count,
+                           alertCfg.count > 1 ? "s" : "");
+    else snprintf(s, sizeof(s), "%s", haveCredentials ? "Wi-Fi" : "no wifi.json");
+    uiBootStep(BOOT_CONFIG, haveCredentials ? STEP_OK : STEP_FAIL, s);
+  }
+  if (!nodeName[0] && alertsOn) strlcpy(nodeName, alertCfg.name, sizeof(nodeName));
+  if (nodeName[0]) uiSetName(nodeName);
+  uiSetMuted(muted);
+  if (sdOk) {
+    uiBootStep(BOOT_TRAPS, STEP_BUSY, "0");
+    trapsLoad(loadingProgress);
+    char s[32];
+    snprintf(s, sizeof(s), "%d loaded", trapsCount());
+    uiBootStep(BOOT_TRAPS, trapsCount() ? STEP_OK : STEP_FAIL, trapsCount() ? s : "none found");
+  }
+  if (haveCredentials) uiBootStep(BOOT_WIFI, STEP_BUSY, ssid);
+  else uiBootStep(BOOT_WIFI, STEP_FAIL, "no credentials");
+  bootReadyAt = millis() + 45000;  // leave the checklist even if Wi-Fi never comes
 
   JsonDocument ev;
   stamp(ev);
@@ -935,7 +898,8 @@ void setup() {
 //   !data <hex>               append bytes; answers "#OK <total>"
 //   !end                      close; answers "#DONE <bytes> <crc32 hex>", then renames
 //                             <file>.part to <file> (replacing it)
-//   !mkdir <dir>   !rm <file>   !rotate [port]   !update   !reboot
+//   !mkdir <dir>   !rm <file>   !rotate [port]   !update   !reboot   !shot (screenshot)
+//   !key left|right|up|down|press|a|b|c (press a key)
 // tools/sdpush.py drives !put/!data/!end from the PC.
 static File upload;
 static char uploadPath[64];
@@ -980,6 +944,28 @@ static bool uploadCommand(const char *cmd, char *arg) {
     const bool renamed = SD.rename(part, uploadPath);
     Serial.printf("#DONE %lu %08lx%s\r\n", (unsigned long)uploadBytes, (unsigned long)uploadCrc,
                   renamed ? "" : " (rename failed)");
+  } else if (!strcmp(cmd, "key") && arg) {  // !key left|right|up|down|press|a|b|c: press a key
+    const char *names[] = {"left", "right", "up", "down", "press", "a", "b", "c"};
+    const UiInput inputs[] = {IN_LEFT, IN_RIGHT, IN_UP, IN_DOWN, IN_PRESS, IN_ACK, IN_MUTE, IN_DISPLAY};
+    for (int i = 0; i < 8; i++)
+      if (!strcmp(arg, names[i])) {
+        if (inputs[i] == IN_MUTE && uiDisplayOn()) {
+          muted = !muted;
+          uiSetMuted(muted);
+        }
+        uiInput(inputs[i]);
+      }
+    Serial.println("#OK");
+  } else if (!strcmp(cmd, "shot")) {  // !shot: the screen as hex RGB565 rows, for screenshots
+    static uint16_t px[320];
+    Serial.println("#SHOT 320 240");
+    for (int y = 0; y < 240; y++) {
+      tft.readRect(0, y, 320, 1, px);
+      Serial.printf("%03d", y);  // row number: the PC places rows even if one is lost
+      for (int x = 0; x < 320; x++) Serial.printf("%04X", px[x]);
+      Serial.println();
+    }
+    Serial.println("#SHOT end");
   } else if (!strcmp(cmd, "reboot")) {  // !reboot: restart both chips (reloads the config)
     Serial.println("#OK");
     Serial.flush();
@@ -1073,10 +1059,25 @@ void loop() {
   readRadio();
   readUsb();
 
-  if (pressed(WIO_KEY_C)) {
-    muted = !muted;
-    drawHeader();
+  if (pressed(WIO_KEY_C)) uiInput(IN_DISPLAY);
+  if (pressed(WIO_KEY_B)) {
+    if (uiDisplayOn()) {
+      muted = !muted;
+      uiSetMuted(muted);
+    }
+    uiInput(IN_MUTE);
   }
+  if (pressed(WIO_KEY_A)) uiInput(IN_ACK);
+  if (pressed(WIO_5S_LEFT)) uiInput(IN_LEFT);
+  if (pressed(WIO_5S_RIGHT)) uiInput(IN_RIGHT);
+  if (pressed(WIO_5S_UP)) uiInput(IN_UP);
+  if (pressed(WIO_5S_DOWN)) uiInput(IN_DOWN);
+  if (pressed(WIO_5S_PRESS)) uiInput(IN_PRESS);
+  if (bootReadyAt && (long)(millis() - bootReadyAt) >= 0) {
+    bootReadyAt = 0;
+    uiBootDone();
+  }
+  uiLoop();
   if (secondBeepAt && (long)(millis() - secondBeepAt) >= 0) {
     secondBeepAt = 0;
     if (!muted) tone(WIO_BUZZER, 4000, 220);
@@ -1110,10 +1111,33 @@ void loop() {
     sendRow(abort);
     updateFinish("failed: stalled", TFT_ORANGE);
   }
-  static unsigned long lastTick = 0;
-  if (millis() - lastTick > 30000) {
-    lastTick = millis();
-    drawHeader();
-    drawStatus();
+  static unsigned long lastSecond = 0, lastSystem = 0;
+  if (millis() - lastSecond >= 1000) {
+    lastSecond = millis();
+    char hhmm[8] = "";
+    if (now()) formatTime(hhmm, sizeof(hhmm), "%H:%M", true);
+    uiSetClock(hhmm);
+    if (joined && nRotate && rotateMs) {
+      const long left = (long)(rotateMs - min(millis() - lastRotate, rotateMs)) / 1000;
+      uiSetRotation(left, rotateMs / 1000, held());
+    }
+  }
+  if (millis() - lastSystem >= 5000) {
+    lastSystem = millis();
+    UiSystem sys = {};
+    strlcpy(sys.ssid, ssid, sizeof(sys.ssid));
+    sys.rssi = rssi;
+    sys.uptimeS = millis() / 1000;
+    sys.traps = trapsCount();
+    sys.trapsVersion = installedVersion;
+    strlcpy(sys.lastUpdate, lastUpdate, sizeof(sys.lastUpdate));
+    sys.alertTargets = alertsOn ? alertCfg.count : 0;
+    sys.alertsSent = alertsSent;
+    sys.alertsFailed = alertsFailed;
+    sys.radioHeap = radioHeap;
+    sys.events = events;
+    sys.hits = hitsTotal;
+    sys.dropped = dropped;
+    uiSetSystem(sys);
   }
 }

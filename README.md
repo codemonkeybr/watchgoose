@@ -28,6 +28,8 @@ every attempt to its SD card.
 - Logs each event as one JSON line: time, source, port, traps hit, request, user
   agent, captured credentials.
 - Rotates which ports are open, and keeps a port open while it is being attacked.
+- Shows each decoy port as a circuit breaker that trips when attacked, a full-screen
+  alarm with the goose honking, the history of captures, stats and system status.
 - Traps are data on the SD card, not firmware; new ones arrive online, signed.
 
 It only listens and answers. It never scans, attacks or calls anyone back.
@@ -86,6 +88,7 @@ core/        board-independent logic
 boards/wio/  Wio Terminal firmware (two chips) and flash script
 sdcard/      SD card contents: config examples, traps
 tools/       trap generator, USB upload
+ui/          the screens (shared by every 320x240 board)
 tests/       trap matcher tests and fuzzing that run on a PC
 docs/        design notes
 ```

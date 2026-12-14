@@ -32,7 +32,7 @@ check_buffer() {  # check_buffer <elf> <symbol> <min bytes>
   [[ -n "$size" && "$size" -ge "$3" ]] || { echo "$2 is ${size:-missing} bytes in $1, need $3" >&2; exit 1; }
 }
 
-"$cli" compile "${buffers[@]}" --library "$repo/core" --build-path "$root/.build/main" --fqbn "$fqbn" "$root/main"
+"$cli" compile "${buffers[@]}" --library "$repo/core" --library "$repo/ui" --build-path "$root/.build/main" --fqbn "$fqbn" "$root/main"
 check_buffer "$root/.build/main/main.ino.elf" Serial2 4096   # rx + tx ring
 
 if [[ "${1:-all}" != main ]]; then

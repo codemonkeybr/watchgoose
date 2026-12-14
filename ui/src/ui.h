@@ -1,0 +1,81 @@
+// The watchgoose screens, for any board with a 320x240 TFT_eSPI display.
+//
+// The board's firmware owns the data and feeds it in (network, ports, events...);
+// the UI owns what is on screen. Input arrives as abstract actions, so the Wio's
+// buttons and the CYD's touch screen drive the same screens.
+//
+// Screens: boot, breakers (ports as circuit breakers that trip on an attack),
+// history (and the detail of one event), stats, system. An attack on a trap also
+// raises a full-screen alarm with the goose honking.
+#pragma once
+#include <Arduino.h>
+#include <TFT_eSPI.h>
+
+enum UiInput : uint8_t {
+  IN_LEFT,     // previous screen
+  IN_RIGHT,    // next screen
+  IN_UP,       // scroll
+  IN_DOWN,
+  IN_PRESS,    // open / back
+  IN_ACK,      // acknowledge the alarm, reset tripped breakers
+  IN_MUTE,     // buzzer on/off
+  IN_DISPLAY,  // screen on/off
+};
+
+enum BootStep : uint8_t { BOOT_SD, BOOT_CONFIG, BOOT_TRAPS, BOOT_WIFI, BOOT_TIME, BOOT_PORTS, BOOT_STEPS };
+enum StepState : uint8_t { STEP_WAIT, STEP_BUSY, STEP_OK, STEP_FAIL, STEP_SKIP };
+
+// One captured connection.
+struct UiEvent {
+  char clock[6];      // "14:52" local time, "" while the time is unknown
+  char src[16];       // attacker
+  uint16_t port;
+  char service[12];
+  uint8_t severity;   // 0 no trap, then 1 info .. 5 critical (as in core/src/traps.h)
+  char trap[24];      // first trap hit, "" if none
+  char title[64];
+  char method[8];
+  char path[64];
+  char userAgent[48];
+  char user[24];      // login typed into Telnet/FTP
+  char pass[24];
+};
+
+struct UiSystem {
+  char ssid[33];
+  int rssi;            // dBm, 0 unknown
+  unsigned long uptimeS;
+  int traps;
+  uint32_t trapsVersion;
+  char lastUpdate[40];  // result of the last online trap check
+  int alertTargets, alertsSent, alertsFailed;
+  long radioHeap;       // bytes, -1 unknown
+  int events, hits, dropped;
+};
+
+// Display control (backlight on/off) belongs to the board.
+void uiBegin(TFT_eSPI &tft, void (*backlight)(bool on));
+
+void uiBootStep(BootStep step, StepState state, const char *detail = "");
+void uiBootProgress(int done, int total);  // trap loading
+void uiBootDone();                         // leave the boot screen
+
+void uiSetName(const char *name);
+void uiSetNetwork(bool joined, const char *ip);
+void uiSetClock(const char *hhmm);  // "" while unknown
+void uiSetMuted(bool muted);
+// ports[0..n) are listening; rotating = index of the rotating one (-1 none).
+void uiSetPorts(const uint16_t *ports, int n, int rotating, uint16_t nextPort);
+void uiSetRotation(long secondsLeft, long periodS, bool held);
+void uiSetSystem(const UiSystem &s);
+
+void uiEvent(const UiEvent &e);          // every logged connection
+void uiNotice(const char *text, uint16_t color);  // one-line message (update result...)
+
+void uiInput(UiInput in);
+void uiLoop();  // animations and timed redraws: call it often
+
+bool uiAlarmActive();
+bool uiDisplayOn();  // false while the screen sleeps (the next input only wakes it)
+// How the screens name the keys for display, mute and acknowledge (Wio: C, B, A).
+void uiSetKeyLabels(const char *display, const char *mute, const char *ack);

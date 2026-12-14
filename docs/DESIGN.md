@@ -12,6 +12,8 @@ planned, sharing `core/`, `sdcard/`, `tools/` and `tests/`.
 ## Layout
 
 ```
+ui/            the screens, for any 320x240 TFT_eSPI board (Arduino library); input
+               arrives as abstract actions (Wio buttons, CYD touch)
 core/          board-independent logic (Arduino library, added with --library):
                traps.* (loading, matching), text.* (rows, hex, logs, HTTP replies)
 boards/wio/    Wio Terminal: main/ (SAMD51), radio/ (RTL8720DN), flash.sh
@@ -100,13 +102,35 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
   one port: 3 served, 1 dropped (logged), 2 refused by the stack itself (never
   reach the firmware, so not logged).
 
+## Screens (ui/)
+
+- **Boot**: the goose and a checklist (SD card, config, traps with a progress bar,
+  Wi-Fi, clock, decoys); leaves for the breakers once the decoys are open.
+- **Breakers**: each listening port is a circuit breaker. Green = armed, amber = a
+  connection in the last minute, and a trap hit trips it: the lever drops, the tile
+  turns the severity's colour and shows when. The rotating port shows its countdown,
+  HELD while under attack, and the next port. Below: the last capture and counters.
+- **History** (up/down, press for the detail of an event: trap, request, user agent,
+  captured login), **Stats** (by port, top sources, last 24 hours, top traps),
+  **System** (address, Wi-Fi signal, uptime, traps version, last update, alerts,
+  radio memory).
+- **Alarm**: a trap hit takes over the screen (INTRUSION, the goose honking, what,
+  from where, when) until acknowledged or for a minute; the breaker stays tripped
+  until reset.
+- Wio keys: joystick left/right = screen, up/down/press = history; top keys
+  C = screen on/off, B = mute, A = acknowledge / reset breakers. The screen sleeps after
+  3 minutes without input and wakes on any key or alarm.
+
+`tools/screenshot.py` saves the screen over USB (`!shot`), and `!key <name>` presses a
+key: together they let a test drive the screens without touching the board.
+
 ## SD card
 
 ```
 /config/wifi.json      {"ssid": "...", "password": "..."} (see wifi.example.json)
 /config/alerts.json    optional, secret: remote alert targets (see Remote alerts;
                        example in sdcard/config/alerts.example.json)
-/config/honeypot.json  optional: fixed/rotate ports, rotate_minutes, hold_minutes,
+/config/honeypot.json  optional: name, fixed/rotate ports, rotate_minutes, hold_minutes,
                        timezone (POSIX TZ, e.g. "CST6") or utc_offset_minutes
 /cves/bundle.jsonl     every trap, one per line: what the device loads (seconds, not
                        the ~1 minute that opening every file takes on FAT)
