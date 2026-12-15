@@ -78,8 +78,16 @@ void uiLoop();  // animations and timed redraws: call it often
 
 bool uiAlarmActive();
 bool uiDisplayOn();  // false while the screen sleeps (the next input only wakes it)
-// How the screens name the keys for display, mute and acknowledge (Wio: C, B, A).
-void uiSetKeyLabels(const char *display, const char *mute, const char *ack);
+// The footer hints, in the board's own words (keys on the Wio, touch on the CYD). The
+// defaults are the Wio's. Keep each under ~44 characters.
+struct UiHints {
+  const char *breakers;  // the main screen: screen off, mute, reset breakers
+  const char *history;   // scroll, open an event
+  const char *detail;    // back
+  const char *system;    // home, mute
+  const char *alarm;     // acknowledge
+};
+void uiSetHints(const UiHints &hints);
 // Turn the screen off after this long without input; 0 (the default) = never. An alarm
 // always turns it on.
 void uiSetSleep(unsigned long ms);

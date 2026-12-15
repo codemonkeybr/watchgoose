@@ -56,7 +56,6 @@ void setup() {
   pinMode(LCD_BACKLIGHT, OUTPUT);
   backlight(true);
   tft.begin();
-  uiSetKeyLabels("C", "B", "A");
   uiBegin(tft, backlight);
 
   // Hold the radio in reset while the traps load, so its rows do not pile up.

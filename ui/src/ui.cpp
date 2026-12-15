@@ -108,15 +108,12 @@ static char notice[60] = "";
 static uint16_t noticeColor = TEXT;
 static unsigned long noticeUntil = 0;
 
-static const char *keyDisplay = "C", *keyMute = "B", *keyAck = "A";
+static UiHints hints = {"C hold: screen off  B mute  A reset", "up/down scroll  press: details",
+                        "press or left: back", "C home  B mute", "A: acknowledge"};
 
 void uiSetSleep(unsigned long ms) { sleepMs = ms; }
 
-void uiSetKeyLabels(const char *display, const char *mute, const char *ack) {
-  keyDisplay = display;
-  keyMute = mute;
-  keyAck = ack;
-}
+void uiSetHints(const UiHints &h) { hints = h; }
 
 // ---- drawing helpers ------------------------------------------------------------------
 
@@ -740,8 +737,7 @@ static void drawAlarm() {
   snprintf(s, sizeof(s), "at %s, %s", alarmEvent.clock[0] ? alarmEvent.clock : "--:--", severityText(sev));
   text(s, x, y, color);
   useFont(1);
-  snprintf(s, sizeof(s), "%s: acknowledge", keyAck);
-  text(s, W / 2, H - 12, TEXT, TC_DATUM);
+  text(hints.alarm, W / 2, H - 12, TEXT, TC_DATUM);
 }
 
 // ---- screens --------------------------------------------------------------------------
@@ -750,27 +746,27 @@ static void drawScreen() {
   if (alarmUp) return drawAlarm();
   if (screen == SCR_BOOT) return drawBoot();
   drawTop();
-  char hint[64];
+  const char *hint;
   switch (screen) {
     case SCR_BREAKERS:
       drawBreakers();
-      snprintf(hint, sizeof(hint), "%s hold: screen off  %s mute  %s reset", keyDisplay, keyMute, keyAck);
+      hint = hints.breakers;
       break;
     case SCR_HISTORY:
       drawHistory();
-      snprintf(hint, sizeof(hint), "up/down scroll  press: details");
+      hint = hints.history;
       break;
     case SCR_DETAIL:
       drawDetail();
-      snprintf(hint, sizeof(hint), "press or left: back");
+      hint = hints.detail;
       break;
     case SCR_STATS:
       drawStats();
-      snprintf(hint, sizeof(hint), "since the goose started");
+      hint = "since the goose started";
       break;
     default:
       drawSystem();
-      snprintf(hint, sizeof(hint), "%s home  %s mute", keyDisplay, keyMute);
+      hint = hints.system;
       break;
   }
   drawBottom(hint);

@@ -3,7 +3,7 @@
 // screen (ui/), sends remote alerts and installs signed trap updates. It talks to
 // the decoys only through rows on `link`: a UART on the Wio, memory on the CYD.
 //
-// The board sets up its screen (uiBegin, uiSetKeyLabels) and passes its keys or
+// The board sets up its screen (uiBegin, uiSetHints) and passes its keys or
 // touches to appInput().
 #pragma once
 #include <Arduino.h>

@@ -228,7 +228,8 @@ void setup() {
   tft.begin();
   tft.setRotation(1);  // landscape, USB port on the left
   touch.begin();
-  uiSetKeyLabels("hold 3s", "top bar", "hold 1s");
+  uiSetHints({"hold 1s: reset  3s: screen off  top: mute", "tap top/bottom: scroll  middle: open",
+              "tap middle or left: back", "top bar: mute  hold 3s: screen off", "tap anywhere: acknowledge"});
   uiBegin(tft, backlight);
 
   // Start the Wi-Fi driver before the traps take ~100 KB of heap: its receive
