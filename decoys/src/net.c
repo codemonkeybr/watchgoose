@@ -1,6 +1,8 @@
 // Thin wrapper over lwIP sockets. Kept in C because lwIP's headers do not build as
 // C++ here, and the Arduino WiFiServer blocks in accept(), so it can serve one port.
-#include <platform_opts.h>
+#if __has_include(<platform_opts.h>)
+#include <platform_opts.h>  // Realtek AmebaD: must come before lwIP
+#endif
 #include <lwip/sockets.h>
 #include <string.h>
 

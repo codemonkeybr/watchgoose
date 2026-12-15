@@ -1,7 +1,7 @@
 #include "traps.h"
 
 #include <ArduinoJson.h>
-#include <Seeed_Arduino_FS.h>
+#include "storage.h"
 
 namespace {
 

@@ -27,7 +27,7 @@ check_buffer() {  # check_buffer <elf> <symbol> <min bytes>
 }
 
 mkdir -p "$dist"
-"$cli" compile "${buffers[@]}" --library "$repo/core" --library "$repo/ui" \
+"$cli" compile "${buffers[@]}" --library "$repo/core" --library "$repo/ui" --library "$repo/app" \
   --build-path "$root/.build/main" --fqbn "$fqbn" "$root/main"
 check_buffer "$root/.build/main/main.ino.elf" Serial2 4096   # rx + tx ring
 cp "$root/.build/main/main.ino.bin" "$dist/watchgoose-wio-main.bin"
@@ -37,7 +37,7 @@ if [[ "${1:-all}" != main ]]; then
   # The tool folder ships images of its own; they must not pass as ours.
   for image in "${radio_images[@]}"; do rm -f "$radio_tools/$image"; done
   ARDUINO_DIRECTORIES_DATA="$realtek" "$cli" compile "${radio_buffers[@]}" \
-    --build-path "$root/.build/radio" --fqbn "$radio_fqbn" "$root/radio"
+    --library "$repo/decoys" --build-path "$root/.build/radio" --fqbn "$radio_fqbn" "$root/radio"
   check_buffer "$root/.build/radio/application.axf" rx_buffer0 4096
   mkdir -p "$dist/radio"
   for image in "${radio_images[@]}"; do
