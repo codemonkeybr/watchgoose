@@ -94,7 +94,7 @@ static int hourly[24];
 
 static UiSystem sys;
 
-static bool alarm = false;
+static bool alarmUp = false;
 static UiEvent alarmEvent;
 static unsigned long alarmStart = 0;
 static const unsigned long ALARM_MS = 60000;
@@ -742,7 +742,7 @@ static void drawAlarm() {
 // ---- screens --------------------------------------------------------------------------
 
 static void drawScreen() {
-  if (alarm) return drawAlarm();
+  if (alarmUp) return drawAlarm();
   if (screen == SCR_BOOT) return drawBoot();
   drawTop();
   char hint[64];
@@ -801,14 +801,14 @@ void uiBegin(TFT_eSPI &display, void (*backlight)(bool on)) {
 void uiBootStep(BootStep step, StepState state, const char *d) {
   boot[step].state = state;
   snprintf(boot[step].detail, sizeof(boot[step].detail), "%s", d);
-  if (screen == SCR_BOOT && !alarm) drawBootLine(step);
+  if (screen == SCR_BOOT && !alarmUp) drawBootLine(step);
 }
 
 void uiBootProgress(int done, int total) {
   const bool redraw = bootTotal == 0 || done * 20 / max(total, 1) != bootDone * 20 / max(bootTotal, 1);
   bootDone = done;
   bootTotal = total;
-  if (redraw && screen == SCR_BOOT && !alarm) drawBootLine(BOOT_TRAPS);
+  if (redraw && screen == SCR_BOOT && !alarmUp) drawBootLine(BOOT_TRAPS);
 }
 
 void uiBootDone() {
@@ -817,25 +817,25 @@ void uiBootDone() {
 
 void uiSetName(const char *n) {
   snprintf(name, sizeof(name), "%s", n);
-  if (screen != SCR_BOOT && !alarm) drawTop();
+  if (screen != SCR_BOOT && !alarmUp) drawTop();
 }
 
 void uiSetNetwork(bool j, const char *addr) {
   const bool changed = j != joined || strcmp(ip, addr);
   joined = j;
   snprintf(ip, sizeof(ip), "%s", addr);
-  if (changed && screen != SCR_BOOT && !alarm) drawScreen();
+  if (changed && screen != SCR_BOOT && !alarmUp) drawScreen();
 }
 
 void uiSetClock(const char *hhmm) {
   if (!strcmp(clockText, hhmm)) return;
   snprintf(clockText, sizeof(clockText), "%s", hhmm);
-  if (screen != SCR_BOOT && !alarm) drawTop();
+  if (screen != SCR_BOOT && !alarmUp) drawTop();
 }
 
 void uiSetMuted(bool m) {
   muted = m;
-  if (screen != SCR_BOOT && !alarm) drawTop();
+  if (screen != SCR_BOOT && !alarmUp) drawTop();
 }
 
 void uiSetPorts(const uint16_t *ports, int n, int rotating, uint16_t next) {
@@ -855,7 +855,7 @@ void uiSetPorts(const uint16_t *ports, int n, int rotating, uint16_t next) {
     breakers[i] = b;
   }
   nextPort = next;
-  if (screen == SCR_BREAKERS && !alarm) drawBreakers();
+  if (screen == SCR_BREAKERS && !alarmUp) drawBreakers();
 }
 
 void uiSetRotation(long left, long period, bool held) {
@@ -863,14 +863,14 @@ void uiSetRotation(long left, long period, bool held) {
   rotationLeft = left;
   rotationPeriod = period;
   rotationHeld = held;
-  if (!changed || screen != SCR_BREAKERS || alarm) return;
+  if (!changed || screen != SCR_BREAKERS || alarmUp) return;
   for (int i = 0; i < nBreakers; i++)
     if (breakers[i].rotating) drawTileFooter(i);
 }
 
 void uiSetSystem(const UiSystem &s) {
   sys = s;
-  if (screen == SCR_SYSTEM && !alarm) drawSystem();
+  if (screen == SCR_SYSTEM && !alarmUp) drawSystem();
 }
 
 void uiEvent(const UiEvent &e) {
@@ -904,15 +904,15 @@ void uiEvent(const UiEvent &e) {
   }
 
   if (e.trap[0]) {
-    alarm = true;
+    alarmUp = true;
     alarmEvent = e;
     alarmStart = millis();
     lastHonk = 0;
     wake();
     drawAlarm();
-  } else if (!alarm && screen == SCR_BREAKERS) {
+  } else if (!alarmUp && screen == SCR_BREAKERS) {
     drawBreakers();
-  } else if (!alarm && screen == SCR_HISTORY) {
+  } else if (!alarmUp && screen == SCR_HISTORY) {
     drawHistory();
   }
 }
@@ -921,10 +921,10 @@ void uiNotice(const char *t, uint16_t color) {
   snprintf(notice, sizeof(notice), "%s", t);
   noticeColor = color;
   noticeUntil = millis() + 8000;
-  if (screen == SCR_BREAKERS && !alarm) drawLastCapture();
+  if (screen == SCR_BREAKERS && !alarmUp) drawLastCapture();
 }
 
-bool uiAlarmActive() { return alarm; }
+bool uiAlarmActive() { return alarmUp; }
 
 void uiInput(UiInput in) {
   const bool wasOff = !displayOn;
@@ -936,9 +936,9 @@ void uiInput(UiInput in) {
     return;
   }
   if (in == IN_MUTE) return;  // the board toggles its buzzer and calls uiSetMuted
-  if (alarm) {
+  if (alarmUp) {
     if (in == IN_ACK || in == IN_PRESS) {
-      alarm = false;
+      alarmUp = false;
       drawScreen();
     }
     return;
@@ -989,7 +989,7 @@ bool uiDisplayOn() { return displayOn; }
 
 void uiLoop() {
   const unsigned long now = millis();
-  if (alarm) {
+  if (alarmUp) {
     // Honk fast for 6 s, then now and then; leave after a minute without a press.
     const unsigned long every = now - alarmStart < 6000 ? 300 : 2000;
     if (now - lastHonk >= every) {
@@ -1000,7 +1000,7 @@ void uiLoop() {
       drawSprite(honkFrame ? ATTACK_DOWN : ATTACK_UP, 2, 48, 3, back);  // flapping
     }
     if (now - alarmStart > ALARM_MS) {
-      alarm = false;
+      alarmUp = false;
       drawScreen();
     }
     return;
