@@ -30,3 +30,6 @@ openssl pkeyutl -sign -inkey "$out/key.pem" -rawin -in "$root/sdcard/cves/update
 echo "== alerts"
 build alerts_test "$root/tests/alerts_test.cpp"
 "$out/alerts_test"
+
+echo "== web flasher"
+node "$root/tests/web_test.mjs"

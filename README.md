@@ -53,7 +53,12 @@ HTTPS with the server's certificate checked.
 
 ## Setting up a Wio Terminal
 
-You need a microSD card (FAT32), the Wio Terminal, and a Linux machine for now.
+The easy way: the setup page at **https://codemonkeybr.github.io/watchgoose/** builds
+the SD card (Wi-Fi, time zone, alerts) and flashes the main chip from Chrome or Edge
+through Web Serial, with the firmware of the latest release. The Wi-Fi chip is
+flashed once with Seeed's Python tool; the page shows the commands.
+
+From source, on Linux:
 
 1. **Toolchain.** `tools/setup-toolchain.sh --flash-tools` installs arduino-cli, both
    board cores (Seeed SAMD for the main chip, Realtek AmebaD for the Wi-Fi chip), the
@@ -82,11 +87,12 @@ point `update_url` in `config/honeypot.json` at your fork, and sign what you pub
 
 ```
 core/        board-independent logic
-boards/wio/  Wio Terminal firmware (two chips) and flash script
+boards/wio/  Wio Terminal firmware (two chips), build and flash scripts
 sdcard/      SD card contents: config examples, traps
-tools/       trap generator, USB upload
+tools/       trap generator and signing, USB upload, toolchain setup
+web/         the setup page: SD card generator and Web Serial flasher
 ui/          the screens (shared by every 320x240 board)
-tests/       trap matcher tests and fuzzing that run on a PC
+tests/       trap matcher, update, alert and flasher tests and fuzzing, on a PC
 docs/        design notes
 ```
 

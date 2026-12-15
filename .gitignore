@@ -10,3 +10,4 @@ __pycache__/
 .fuzz/
 # Alert webhook URLs and tokens are secrets too
 **/config/alerts.json
+_site/

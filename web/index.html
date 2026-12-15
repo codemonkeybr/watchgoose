@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>watchgoose: set up a Wio Terminal</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<header>
+  <h1>watchgoose</h1>
+  <p class="lede">A LAN honeypot for the Seeed Wio Terminal. This page prepares the SD card
+  and flashes the firmware from your browser. Nothing you type here leaves this page.</p>
+  <p class="meta" id="build">Firmware: <span id="version">loading…</span></p>
+</header>
+
+<section>
+  <h2>What you need</h2>
+  <ul>
+    <li>A Seeed Wio Terminal and a USB-C cable that carries data.</li>
+    <li>A microSD card (up to 16 GB, FAT32).</li>
+    <li>Chrome or Edge on a desktop computer, for step 3 (Web Serial).</li>
+  </ul>
+</section>
+
+<section id="card">
+  <h2><span class="step">1</span> SD card</h2>
+  <p>Fill in what you need; empty fields keep the firmware's defaults. Download the zip
+  and extract it to the root of the card, so it has <code>/config</code> and <code>/cves</code>.</p>
+
+  <form id="config" autocomplete="off">
+    <fieldset>
+      <legend>Wi-Fi <small>(2.4 or 5 GHz, WPA2)</small></legend>
+      <label>Network name <input name="ssid" required maxlength="32"></label>
+      <label>Password <input name="password" type="password" maxlength="64"></label>
+    </fieldset>
+
+    <fieldset>
+      <legend>This device</legend>
+      <label>Name <small>(shown on screen and in alerts)</small>
+        <input name="name" maxlength="23" placeholder="living-room"></label>
+      <label>Time zone
+        <select name="tzpick">
+          <option value="">UTC</option>
+          <option value="custom">Other (POSIX TZ string)…</option>
+        </select></label>
+      <label class="hidden" id="tzcustom">POSIX TZ string <input name="timezone" placeholder="CST6"></label>
+    </fieldset>
+
+    <details>
+      <summary>Ports and screen</summary>
+      <fieldset>
+        <label>Fixed ports <small>(up to 3, default 80, 23, 22)</small>
+          <input name="fixed" placeholder="80, 23, 22"></label>
+        <label>Rotating ports <small>(up to 12, one open at a time)</small>
+          <input name="rotate" placeholder="8080, 7547, 21, 37215, 25, 52869, 3306, 445, 3389, 5900, 443"></label>
+        <label>Minutes per rotating port <input name="rotate_minutes" type="number" min="1" placeholder="10"></label>
+        <label>Minutes a port is held open after an attack <input name="hold_minutes" type="number" min="0" placeholder="10"></label>
+        <label>Turn the screen off after (minutes, 0 = never) <input name="screen_sleep_minutes" type="number" min="0" placeholder="0"></label>
+      </fieldset>
+    </details>
+
+    <details>
+      <summary>Remote alerts</summary>
+      <p class="hint">Sent over HTTPS when a trap fires. Up to 4 targets.</p>
+      <label>Alerts per hour, at most <input name="max_per_hour" type="number" min="1" placeholder="20"></label>
+      <div id="targets"></div>
+      <button type="button" id="addTarget">Add a target</button>
+    </details>
+  </form>
+
+  <div class="files">
+    <div><h3>/config/wifi.json</h3><pre id="out-wifi"></pre></div>
+    <div><h3>/config/honeypot.json</h3><pre id="out-honeypot"></pre></div>
+    <div><h3>/config/alerts.json</h3><pre id="out-alerts"></pre></div>
+  </div>
+  <p><button id="download" class="primary">Download the SD card (.zip)</button>
+     <span id="downloadStatus" class="status"></span></p>
+</section>
+
+<section id="radio">
+  <h2><span class="step">2</span> Wi-Fi chip <small>(once)</small></h2>
+  <p>The Wio's Wi-Fi chip (RTL8720DN) gets its own firmware. This needs Python 3 and
+  Seeed's flash tool; it is only needed again when the radio firmware changes.</p>
+  <ol>
+    <li>Download <a id="radioZip" href="firmware/watchgoose-wio-radio.zip">watchgoose-wio-radio.zip</a>
+      and extract it.</li>
+    <li>Connect the Wio by USB, then in a terminal:
+<pre>git clone https://github.com/Seeed-Studio/ambd_flash_tool
+cd ambd_flash_tool
+python3 -m venv venv
+venv/bin/pip install pyserial click colorama        # Windows: venv\Scripts\pip
+venv/bin/python ambd_flash_tool.py erase
+venv/bin/python ambd_flash_tool.py flash -d /path/to/radio</pre>
+      If <em>erase</em> fails with "Enter Uart Download Mode", run it again.</li>
+    <li>The tool leaves a helper program on the main chip: do step 3 next.</li>
+  </ol>
+</section>
+
+<section id="flash">
+  <h2><span class="step">3</span> Main chip</h2>
+  <p>Put the SD card in, connect the Wio by USB and press the button. Pick the
+  <b>Wio Terminal</b> in the browser's list. It restarts in its bootloader; the first
+  time the browser asks again: pick <b>Wio Terminal</b> again, quickly (within about
+  5 seconds). After that this page reconnects by itself.</p>
+  <p id="noSerial" class="warn hidden">This browser has no Web Serial: use Chrome or Edge on
+  a desktop computer.</p>
+  <p>
+    <button id="flashBtn" class="primary">Flash the Wio Terminal</button>
+    <button id="pickBoot" class="hidden">Pick the bootloader port</button>
+  </p>
+  <progress id="progress" max="1" value="0" class="hidden"></progress>
+  <pre id="log" class="log"></pre>
+  <details>
+    <summary>Use a different firmware file</summary>
+    <p class="hint">An application <code>.bin</code> for address 0x4000, as built by
+    <code>boards/wio/build.sh</code>.</p>
+    <input type="file" id="binFile" accept=".bin">
+  </details>
+</section>
+
+<section id="trouble">
+  <h2>If something goes wrong</h2>
+  <ul>
+    <li><b>The port does not show up or the flash stops halfway:</b> slide the power switch
+      off and on, then press the button again. The bootloader at the start of the flash is
+      never touched, so the Wio can always be flashed again.</li>
+    <li><b>No sketch running at all:</b> slide the power switch down twice quickly. The
+      blue LED breathes: that is the bootloader. Press the button and pick the port.</li>
+    <li><b>Linux:</b> add yourself to the <code>dialout</code> group (log out and in
+      again), and stop ModemManager from probing the board, or it breaks the connection:
+<pre>echo 'ATTRS{idVendor}=="2886", ENV{ID_MM_DEVICE_IGNORE}="1"' | sudo tee /etc/udev/rules.d/99-wio-terminal.rules
+sudo udevadm control --reload-rules</pre></li>
+    <li><b>The screen says no SD card or no Wi-Fi:</b> check that the card has
+      <code>/config/wifi.json</code> at its root and that the network name is right.</li>
+  </ul>
+</section>
+
+<footer>
+  <p><a href="https://github.com/codemonkeybr/watchgoose">Source, documentation and releases</a>
+  · MIT license</p>
+</footer>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

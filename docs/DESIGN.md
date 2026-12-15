@@ -21,10 +21,14 @@ boards/wio/    Wio Terminal: main/ (SAMD51), radio/ (RTL8720DN), build.sh (into 
 sdcard/        what goes on the SD card
 tools/         gen_traps.py (trap generator), sign_traps.py, sdpush.py (upload over
                USB), screenshot.py, make_ca_roots.sh, setup-toolchain.sh (pinned
-               toolchain, also used by CI)
+               toolchain, also used by CI), build-site.sh (setup page + firmware)
+web/           setup page: SD card config generator, Web Serial flasher (samba.js)
 .github/       CI: tests, fuzzing and firmware build on every push; a v* tag
-               publishes a release with the firmware and the SD card files
-tests/         run.sh: the trap matcher built for the PC against sdcard/cves;
+               publishes a release with the firmware and the SD card files, and
+               the setup page on GitHub Pages
+tests/         run.sh: the trap matcher built for the PC against sdcard/cves, the
+               update and alert parsers, web_test.mjs (flasher vs a simulated
+               bootloader);
                fuzz/: fuzzing of everything that reads outside data
 docs/          this file, traps-report.md (last generator run)
 ```
@@ -285,3 +289,30 @@ none:
   Bundles are signed (Ed25519, Monocypher on the device); see Updating traps.
 - **Physical access.** The Wi-Fi password is plain text on the SD card, and the USB
   `!` commands can write any file on it.
+
+## Flashing from the browser
+
+`web/samba.js` flashes the SAMD51 over Web Serial the way `bossac` does (recorded
+from an `arduino-cli upload` to a Wio): open the running sketch's port at 1200 baud
+and drop DTR, and the Arduino core restarts into the bootloader (USB `2886:002d`
+instead of `2886:802d`, a different port for the browser). The bootloader (UF2
+Bootloader v3.7, `v1.1 [Arduino:XYZ]`) speaks SAM-BA: `S` stages 4 KB in SRAM at
+0x20004034, the 8 KB flash block is erased through the NVM controller (ADDR
+0x41004014, CTRLB 0x41004004 = 0xA501, poll STATUS 0x41004012 bit 0), `Y` writes it,
+`Z` returns a CRC-16/XMODEM per 4 KB for verification, and a write of 0x05FA0004 to
+AIRCR (0xE000ED0C) starts the new firmware. The application starts at 0x4000; the
+bootloader below it is never touched. A full flash takes about 2.5 s.
+
+- The reply to `V#` ends with a NUL after `\n\r`; replies arrive split across USB
+  reads (`Z00009A08` then `#\n\r`).
+- Only one serial read may be pending at a time: a read abandoned after a timeout
+  still completes later and would swallow the next reply.
+- On the development Linux machine the bootloader's USB drive never answers a read;
+  about 7 s after it appears the kernel resets the device and the serial port dies
+  with it, until a power cycle. Flashing is quick enough to finish first, but the
+  first time the user has to pick the bootloader port within about 5 s; after that
+  the browser remembers the permission and the page connects by itself. Copying a
+  UF2 to that drive could not be tested there for the same reason.
+- ModemManager probes new serial ports and upsets the bootloader: Linux users need
+  the udev rule on the setup page (`ID_MM_DEVICE_IGNORE`).
+

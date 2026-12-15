@@ -30,6 +30,12 @@ jobs:
         with:
           name: watchgoose-wio
           path: boards/wio/dist/
+      - name: Build the setup page
+        run: tools/build-site.sh _site "${GITHUB_REF_NAME}"
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -40,3 +46,18 @@ jobs:
           (cd ../../../sdcard && zip -qr ../boards/wio/watchgoose-sdcard.zip config/*.example.json config/honeypot.json cves/bundle.jsonl cves/manifest.json cves/update.json cves/update.sig)
           gh release create "$GITHUB_REF_NAME" --generate-notes \
             watchgoose-wio-main.bin SHA256SUMS ../watchgoose-wio-radio.zip ../watchgoose-sdcard.zip
+
+  # The setup page (web/) with the release's firmware, on GitHub Pages.
+  pages:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5
