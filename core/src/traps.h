@@ -21,6 +21,10 @@ void parseRequest(const char *buf, int len, Request &r);
 
 // Loads every trap file. Calls progress(loaded) now and then. Returns the count.
 int trapsLoad(void (*progress)(int loaded));
+// Optional, for boards short of RAM: once loaded, the match text (~25 KB, read-only
+// from then on) is handed to `keep`, which may copy it somewhere readable outside the
+// heap (the CYD maps a flash partition) and return where; nullptr keeps it in RAM.
+void trapsSetTextStore(const char *(*keep)(const char *text, size_t len));
 const char *trapsDir();  // folder the traps came from, "" if none found
 const char *trapsBundleInfo();  // last bundle read: size, traps, errors ("" if none)
 int trapsCount();

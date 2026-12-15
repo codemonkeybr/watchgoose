@@ -79,7 +79,12 @@ static uint16_t nextPort = 0;
 static long rotationLeft = -1, rotationPeriod = 600;
 static bool rotationHeld = false;
 
-static const int HISTORY = 48;
+// Events kept for the history screen (~400 bytes each). A board short of RAM builds
+// with a smaller -DUI_HISTORY.
+#ifndef UI_HISTORY
+#define UI_HISTORY 48
+#endif
+static const int HISTORY = UI_HISTORY;
 static UiEvent history[HISTORY];
 static int historyCount = 0, historyHead = 0;  // head = newest
 static int historyTop = 0, historySel = 0;     // scroll position and cursor

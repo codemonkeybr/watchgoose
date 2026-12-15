@@ -8,6 +8,17 @@
 
 #include "net.h"
 
+// Socket timeouts: an int of milliseconds in Realtek's lwIP, a struct timeval in the
+// ESP32's (standard). The value of this lwIP option says which.
+static void set_timeout(int s, int option, int ms) {
+#if LWIP_SO_SNDRCVTIMEO_NONSTANDARD
+  lwip_setsockopt(s, SOL_SOCKET, option, &ms, sizeof(ms));
+#else
+  struct timeval tv = {ms / 1000, (ms % 1000) * 1000};
+  lwip_setsockopt(s, SOL_SOCKET, option, &tv, sizeof(tv));
+#endif
+}
+
 int net_listen(int port) {
   const int s = lwip_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s < 0) return -1;
@@ -50,10 +61,8 @@ int net_accept(int listener, uint8_t ip[4]) {
   const int c = lwip_accept(listener, (struct sockaddr *)&peer, &len);
   if (c >= 0) {
     memcpy(ip, &peer.sin_addr.s_addr, 4);
-    int timeout = 50;  // select() says when data is there; never wait long in recv
-    lwip_setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    timeout = 2000;
-    lwip_setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    set_timeout(c, SO_RCVTIMEO, 50);  // select() says when data is there; never wait long in recv
+    set_timeout(c, SO_SNDTIMEO, 2000);
   }
   return c;
 }
@@ -74,8 +83,7 @@ void net_close(int sock) {
 long net_ntp(const uint8_t server[4]) {
   const int s = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   if (s < 0) return 0;
-  int timeout = 2000;
-  lwip_setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  set_timeout(s, SO_RCVTIMEO, 2000);
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
@@ -103,13 +111,11 @@ int net_connect(const uint8_t ip[4], int port) {
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
   memcpy(&addr.sin_addr.s_addr, ip, 4);
-  int timeout = 5000;  // connect and send
-  lwip_setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  set_timeout(s, SO_SNDTIMEO, 5000);  // connect and send
   if (lwip_connect(s, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
     lwip_close(s);
     return -1;
   }
-  timeout = 50;  // reads poll: never stall the decoys
-  lwip_setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  set_timeout(s, SO_RCVTIMEO, 50);  // reads poll: never stall the decoys
   return s;
 }

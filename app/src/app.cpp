@@ -18,6 +18,52 @@
 
 static AppBoard board;
 
+// Event documents come from this static pool first, and from the heap only when it is
+// full: an event is often built while a TLS connection (an alert going out) holds most
+// of the heap (~45 KB on the ESP32), and a failed allocation would log "{}". One
+// document is alive at a time; the pool is reused once all its blocks are freed.
+class EventPool : public ArduinoJson::Allocator {
+ public:
+  void *allocate(size_t size) override {
+    const size_t need = padded(size) + HEADER;
+    if (top + need > sizeof(pool)) return malloc(size);
+    uint8_t *block = pool + top;
+    *(size_t *)block = size;
+    top += need;
+    live++;
+    return block + HEADER;
+  }
+  void deallocate(void *p) override {
+    if (!mine(p)) return free(p);
+    if (--live == 0) top = 0;
+  }
+  void *reallocate(void *p, size_t size) override {
+    if (!p) return allocate(size);
+    if (!mine(p)) return realloc(p, size);
+    uint8_t *block = (uint8_t *)p - HEADER;
+    const size_t old = *(size_t *)block;
+    if (block + HEADER + padded(old) == pool + top && block + HEADER + padded(size) <= pool + sizeof(pool)) {
+      top = block + HEADER + padded(size) - pool;  // the last block grows or shrinks in place
+      *(size_t *)block = size;
+      return p;
+    }
+    void *moved = allocate(size);
+    if (!moved) return nullptr;
+    memcpy(moved, p, old < size ? old : size);
+    deallocate(p);
+    return moved;
+  }
+
+ private:
+  static const size_t HEADER = 8;
+  static size_t padded(size_t n) { return (n + 7) & ~(size_t)7; }
+  bool mine(void *p) const { return p >= pool && p < pool + sizeof(pool); }
+  alignas(8) uint8_t pool[6144];
+  size_t top = 0;
+  int live = 0;
+};
+static EventPool eventPool;
+
 // Defined further down, used earlier.
 static void loadAlerts();
 static void restoreState();
@@ -355,7 +401,7 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
   }
   extractLogin(ae.service, buf, len, ae.user, sizeof(ae.user), ae.pass, sizeof(ae.pass));
 
-  JsonDocument ev;
+  JsonDocument ev(&eventPool);
   stamp(ev);
   ev["ip"] = from;
   ev["port"] = port;
@@ -435,7 +481,7 @@ static uint32_t readInstalledVersion() {
   File f = SD.open(path, FILE_READ);
   if (!f) return 0;
   char buf[512];
-  const int n = f.read(buf, sizeof(buf));
+  const int n = f.read((uint8_t *)buf, sizeof(buf));
   f.close();
   UpdateInfo info;
   return n > 0 && updateParse(buf, n, info) ? info.version : 0;
@@ -457,7 +503,7 @@ static void updateFinish(const char *result, uint16_t color) {
     cardPath(part, sizeof(part), up.info.bundle, ".part");
     SD.remove(part);
   }
-  JsonDocument ev;
+  JsonDocument ev(&eventPool);
   stamp(ev);
   ev["event"] = "update";
   ev["result"] = result;
@@ -633,7 +679,7 @@ static void loadAlerts() {
   File f = SD.open("/config/alerts.json", FILE_READ);
   if (!f) return;
   static char buf[2048];
-  const int n = f.read(buf, sizeof(buf));
+  const int n = f.read((uint8_t *)buf, sizeof(buf));
   f.close();
   alertsOn = n > 0 && n < (int)sizeof(buf) && parseAlertConfig(buf, n, alertCfg);
   limiterReset(limiter);
@@ -679,7 +725,7 @@ static void alertFinish(const char *failure, bool permanent = false) {
     alertsSent++;
   } else {
     p.tries++;
-    JsonDocument ev;  // never log the URL or token: they are secrets
+    JsonDocument ev(&eventPool);  // never log the URL or token: they are secrets
     stamp(ev);
     ev["event"] = "alert_failed";
     ev["target"] = formatName(alertCfg.targets[al.target].format);
@@ -763,7 +809,7 @@ static void handleRow(char *row) {
   } else if (!strcmp(type, "WIFI") && n > 1) {
     joined = false;
     if (!strcmp(fields[1], "lost")) {
-      JsonDocument ev;
+      JsonDocument ev(&eventPool);
       stamp(ev);
       ev["event"] = "wifi_lost";
       logEvent(ev);
@@ -783,7 +829,7 @@ static void handleRow(char *row) {
       lastRotate = millis();
       sendPorts();
       if (!nextUpdateAt && updateEveryMs) nextUpdateAt = millis() + 60000;
-      JsonDocument ev;
+      JsonDocument ev(&eventPool);
       stamp(ev);
       ev["event"] = "joined";
       ev["ip"] = ip;
@@ -815,7 +861,7 @@ static void handleRow(char *row) {
   } else if (!strcmp(type, "BUSY") && n > 2) {
     dropped++;
     if (atoi(fields[1]) == rotatingPort()) lastRotatingHit = millis();
-    JsonDocument ev;
+    JsonDocument ev(&eventPool);
     stamp(ev);
     ev["event"] = "dropped";
     ev["ip"] = fields[2];
@@ -877,7 +923,7 @@ void appBegin(const AppBoard &b) {
   else uiBootStep(BOOT_WIFI, STEP_FAIL, "no credentials");
   bootReadyAt = millis() + 45000;  // leave the checklist even if Wi-Fi never comes
 
-  JsonDocument ev;
+  JsonDocument ev(&eventPool);
   stamp(ev);
   ev["event"] = "boot";
   ev["sd"] = sdOk;
@@ -1081,7 +1127,7 @@ void appLoop() {
     rotateIndex = (rotateIndex + 1) % nRotate;
     saveState();
     sendPorts();
-    JsonDocument ev;
+    JsonDocument ev(&eventPool);
     stamp(ev);
     ev["event"] = "ports";
     ev["ports"] = portText;

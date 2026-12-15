@@ -36,11 +36,31 @@ struct Trap {
 };
 const uint32_t IN_FILE = 0xFFFFFFFF;
 
-Trap traps[MAX_TRAPS];
-Alt alts[MAX_ALTS];
-Cond conds[MAX_CONDS];
-char arena[ARENA];
+// On the heap, grown as traps load (by half each time, up to the MAX_ limits): the
+// tables take what the traps need (~45 KB for 400) instead of the ~100 KB the limits
+// allow, which the ESP32 does not have left once Wi-Fi is up.
+Trap *traps;
+Alt *alts;
+Cond *conds;
+char *arena;
 int nTraps = 0, nAlts = 0, nConds = 0, used = 0;
+int capTraps = 0, capAlts = 0, capConds = 0, capArena = 0;
+const char *(*textStore)(const char *text, size_t len) = nullptr;
+bool arenaElsewhere = false;  // arena points at the board's copy, not the heap
+
+template <typename T>
+bool ensure(T *&table, int &cap, int need, int max) {
+  if (need <= cap) return true;
+  if (need > max) return false;
+  int n = cap ? cap + cap / 2 : 64;
+  if (n < need) n = need;
+  if (n > max) n = max;
+  T *grown = (T *)realloc(table, (size_t)n * sizeof(T));
+  if (!grown) return false;
+  table = grown;
+  cap = n;
+  return true;
+}
 
 // /cves is where the user keeps them; the others are earlier layouts. In a folder,
 // bundle.jsonl (all traps, one per line, made by tools/gen_traps.py) loads in one
@@ -76,7 +96,7 @@ uint8_t parseWhere(const char *w) {
 
 int store(const char *text) {
   const int n = strlen(text) + 1;
-  if (used + n > ARENA) return -1;
+  if (!ensure(arena, capArena, used + n < 4096 ? 4096 : used + n, ARENA)) return -1;
   memcpy(arena + used, text, n);
   used += n;
   return used - n;
@@ -92,7 +112,8 @@ bool known(const char *id) {
 bool add(JsonDocument &doc, uint32_t offset, bool inbox) {
   const char *id = doc["id"];
   JsonArray match = doc["match"];
-  if (!id || match.isNull() || nTraps >= MAX_TRAPS || (inbox && known(id))) return false;
+  if (!id || match.isNull() || (inbox && known(id))) return false;
+  if (!ensure(traps, capTraps, nTraps + 1, MAX_TRAPS)) return false;
   const int altsBefore = nAlts, condsBefore = nConds, usedBefore = used;
   Trap &t = traps[nTraps];
   strlcpy(t.id, id, sizeof(t.id));
@@ -104,13 +125,13 @@ bool add(JsonDocument &doc, uint32_t offset, bool inbox) {
   t.offset = offset;
   for (JsonObject a : match) {
     JsonArray all = a["all"];
-    if (all.isNull() || nAlts >= MAX_ALTS) goto undo;
+    if (all.isNull() || !ensure(alts, capAlts, nAlts + 1, MAX_ALTS)) goto undo;
     Alt &alt = alts[nAlts];
     alt.first = nConds;
     alt.method = parseMethod(a["method"]);
     for (JsonObject c : all) {
       const char *text = c["contains"];
-      if (!text || !*text || nConds >= MAX_CONDS) goto undo;
+      if (!text || !*text || !ensure(conds, capConds, nConds + 1, MAX_CONDS)) goto undo;
       const int at = store(text);
       if (at < 0) goto undo;
       conds[nConds++] = {(uint16_t)at, parseWhere(c["in"]), (uint8_t)(c["nocase"] | false)};
@@ -269,17 +290,56 @@ void parseRequest(const char *buf, int len, Request &r) {
   r.bodyLen = len - end;
 }
 
+// Sizes the tables for a bundle of this many bytes in one go, so they rarely have to
+// grow: growing needs the old and the new block at once, which a fragmented heap may
+// not have. Per KB of the 2026 bundle: 2.2 traps, 3.3 alternatives, 4.6 conditions,
+// 135 bytes of match text; 10% more for slack.
+void reserve(size_t bundleBytes) {
+  const long kb = (long)(bundleBytes / 1024) + 1;
+  auto atMost = [](long n, int max) { return (int)(n < max ? n : max); };
+  ensure(traps, capTraps, atMost(kb * 24 / 10, MAX_TRAPS), MAX_TRAPS);
+  ensure(alts, capAlts, atMost(kb * 36 / 10, MAX_ALTS), MAX_ALTS);
+  ensure(conds, capConds, atMost(kb * 51 / 10, MAX_CONDS), MAX_CONDS);
+  ensure(arena, capArena, atMost((long)bundleBytes * 15 / 100, ARENA), ARENA);
+}
+
+// After a load: let the board keep the match text outside the heap.
+void moveText() {
+  if (!textStore || !used) return;
+  const char *copy = textStore(arena, used);
+  if (!copy) return;
+  free(arena);
+  arena = (char *)copy;  // only read from here on: store() is not called until the next load
+  capArena = 0;
+  arenaElsewhere = true;
+}
+
+void trapsSetTextStore(const char *(*keep)(const char *text, size_t len)) { textStore = keep; }
+
 int trapsLoad(void (*progress)(int loaded)) {
   char path[48];
+  if (arenaElsewhere) {  // build the new text in RAM again; the board's copy is replaced after
+    arena = nullptr;
+    capArena = 0;
+    arenaElsewhere = false;
+  }
   for (const char *d : DIRS) {
     nTraps = nAlts = nConds = used = 0;
     dirName = d;
     snprintf(path, sizeof(path), "%s/bundle.jsonl", d);
+    File f = SD.open(path, FILE_READ);
+    if (f) {
+      reserve(f.size());
+      f.close();
+    }
     // An unreadable bundle falls back to the files, slow but complete.
     if (!loadBundle(path, progress)) loadFiles(d, false, progress);
     snprintf(path, sizeof(path), "%s/inbox", d);
     loadFiles(path, true, progress);
-    if (nTraps) return nTraps;
+    if (nTraps) {
+      moveText();
+      return nTraps;
+    }
   }
   dirName = "";
   return 0;
@@ -291,7 +351,7 @@ const char *trapsBundleInfo() { return bundleInfo; }
 int trapsCount() { return nTraps; }
 
 size_t trapsMemory() {
-  return nTraps * sizeof(Trap) + nAlts * sizeof(Alt) + nConds * sizeof(Cond) + used;
+  return nTraps * sizeof(Trap) + nAlts * sizeof(Alt) + nConds * sizeof(Cond) + (arenaElsewhere ? 0 : used);
 }
 
 int trapsMatch(const Request &r, int *hits, int maxHits) {
