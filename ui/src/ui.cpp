@@ -115,6 +115,11 @@ void uiSetSleep(unsigned long ms) { sleepMs = ms; }
 
 void uiSetHints(const UiHints &h) { hints = h; }
 
+static bool touchMode = false;
+static const int SCROLL_W = 40;  // the scroll buttons beside the history on a touch screen
+
+void uiSetTouch(bool on) { touchMode = on; }
+
 // ---- drawing helpers ------------------------------------------------------------------
 
 static void useFont(const GFXfont *f) { tft->setFreeFont(f); }
@@ -501,7 +506,8 @@ static const UiEvent &historyAt(int k) { return history[(historyHead - k + HISTO
 static void drawHistoryRow(int row) {
   const int k = historyTop + row, y = BODY + 2 + row * ROW_H;
   const bool sel = k == historySel;
-  tft->fillRect(0, y, W, ROW_H, sel ? PANEL2 : BG);
+  const int trapW = touchMode ? 66 : 106;
+  tft->fillRect(0, y, touchMode ? W - SCROLL_W : W, ROW_H, sel ? PANEL2 : BG);
   if (k >= historyCount) return;
   const UiEvent &e = historyAt(k);
   tft->fillRect(0, y + 2, 3, ROW_H - 4, e.trap[0] ? severityColor(e.severity) : EDGE);
@@ -512,18 +518,37 @@ static void drawHistoryRow(int row) {
   text(s, 50, y + 3, TEXT);
   text(e.src, 96, y + 3, TEXT);
   if (e.trap[0]) {
-    fit(e.trap, s, sizeof(s), 106);
+    fit(e.trap, s, sizeof(s), trapW);
     text(s, 210, y + 3, severityColor(e.severity));
   } else if (e.user[0]) {
     snprintf(s, sizeof(s), "login %s", e.user);
     char t[40];
-    fit(s, t, sizeof(t), 106);
+    fit(s, t, sizeof(t), trapW);
     text(t, 210, y + 3, DIM);
   } else {
     snprintf(s, sizeof(s), "%s %s", e.method[0] ? e.method : e.service, e.path);
     char t[40];
-    fit(s, t, sizeof(t), 106);
+    fit(s, t, sizeof(t), trapW);
     text(t, 210, y + 3, DIM);
+  }
+}
+
+// Page up / page down buttons in a column on the right, dim at either end.
+static void drawScrollButtons() {
+  if (!touchMode) return;
+  const int x = W - SCROLL_W, h = H - BOTTOM - 2 - BODY, half = h / 2;
+  tft->fillRect(x, BODY, SCROLL_W, h, BG);
+  tft->drawFastVLine(x, BODY, h, EDGE);
+  for (int i = 0; i < 2; i++) {
+    const bool up = i == 0;
+    const bool can = up ? historyTop > 0 : historyTop + ROWS < historyCount;
+    const int y0 = BODY + i * half, cx = x + SCROLL_W / 2, cy = y0 + half / 2;
+    tft->fillRoundRect(x + 5, y0 + 5, SCROLL_W - 9, half - 10, 6, PANEL);
+    const uint16_t c = can ? ACCENT : EDGE;
+    if (up)
+      tft->fillTriangle(cx - 10, cy + 6, cx + 10, cy + 6, cx, cy - 7, c);
+    else
+      tft->fillTriangle(cx - 10, cy - 6, cx + 10, cy - 6, cx, cy + 7, c);
   }
 }
 
@@ -535,6 +560,7 @@ static void drawHistory() {
     return;
   }
   for (int r = 0; r < ROWS; r++) drawHistoryRow(r);
+  drawScrollButtons();
 }
 
 static void drawDetail() {
@@ -928,6 +954,7 @@ void uiNotice(const char *t, uint16_t color) {
 bool uiAlarmActive() { return alarmUp; }
 
 void uiInput(UiInput in) {
+  if (in == IN_NONE) return;
   const bool wasOff = !displayOn;
   wake();
   if (wasOff && in != IN_DISPLAY) return;  // the first press only wakes the screen
@@ -970,6 +997,8 @@ void uiInput(UiInput in) {
     const int old = historySel, oldTop = historyTop;
     if (in == IN_DOWN) historySel = min(historySel + 1, historyCount - 1);
     if (in == IN_UP) historySel = max(historySel - 1, 0);
+    if (in == IN_PAGE_DOWN) historySel = historyTop = min(historyTop + ROWS, max(historyCount - ROWS, 0));
+    if (in == IN_PAGE_UP) historySel = historyTop = max(historyTop - ROWS, 0);
     if (historySel < historyTop) historyTop = historySel;
     if (historySel >= historyTop + ROWS) historyTop = historySel - ROWS + 1;
     if (in == IN_PRESS) {
@@ -982,11 +1011,30 @@ void uiInput(UiInput in) {
     } else if (old != historySel) {
       drawHistoryRow(old - historyTop);
       drawHistoryRow(historySel - historyTop);
+      drawScrollButtons();
     }
   }
 }
 
 bool uiDisplayOn() { return displayOn; }
+
+UiInput uiTouchAt(int x, int y) {
+  if (!displayOn) return IN_PRESS;  // only wakes the screen
+  if (alarmUp) return IN_ACK;
+  if (y < TOP + 10) return IN_MUTE;
+  if (screen == SCR_BOOT) return IN_NONE;
+  if (screen == SCR_DETAIL) return IN_PRESS;  // back to the list
+  if (screen == SCR_HISTORY && touchMode && historyCount) {
+    if (x >= W - SCROLL_W) return y < BODY + (H - BOTTOM - 2 - BODY) / 2 ? IN_PAGE_UP : IN_PAGE_DOWN;
+    const int row = (y - BODY - 2) / ROW_H, k = historyTop + row;
+    if (y < BODY + 2 || row >= ROWS || k >= historyCount) return IN_NONE;
+    historySel = k;
+    return IN_PRESS;
+  }
+  if (x < 80) return IN_LEFT;
+  if (x >= W - 80) return IN_RIGHT;
+  return IN_NONE;
+}
 
 void uiLoop() {
   const unsigned long now = millis();

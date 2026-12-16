@@ -3,9 +3,10 @@
 // This file supplies the board: Wi-Fi and TLS, touch, speaker, RGB LED, SD card.
 //
 // Touch (landscape, USB port on the left):
-//   left / right edge     previous / next screen
-//   middle, upper/lower   scroll up / down
-//   middle                open / back
+//   left / right edge     previous / next screen (not on the event list)
+//   swipe left / right    next / previous screen
+//   event list            tap a row: open it; the arrow buttons or a swipe up/down
+//                         scroll a page; on an open event a tap goes back
 //   top bar               mute / unmute
 //   hold 1 s              acknowledge the alarm, reset tripped breakers
 //   hold 3 s              screen off (a touch or an alarm wakes it)
@@ -179,20 +180,23 @@ static const char *keepInFlash(const char *text, size_t len) {
 // ---- touch ------------------------------------------------------------------------
 
 static void readTouch() {
-  static bool down = false, longDone = false, veryLongDone = false;
+  static bool down = false, moved = false, longDone = false, veryLongDone = false;
   static unsigned long since = 0;
-  static TouchPoint first;
+  static TouchPoint first, last;
   TouchPoint p;
   const bool now = touch.read(p);
   if (now && !down) {  // finger down
     down = true;
-    longDone = veryLongDone = false;
+    moved = longDone = veryLongDone = false;
     since = millis();
-    first = p;
+    first = last = p;
     return;
   }
   if (now && down) {
+    last = p;
+    if (abs(p.x - first.x) > 25 || abs(p.y - first.y) > 25) moved = true;  // a swipe, not a hold
     const unsigned long held = millis() - since;
+    if (moved) return;
     if (!longDone && held >= 1000) {
       longDone = true;
       appInput(IN_ACK);
@@ -202,16 +206,14 @@ static void readTouch() {
     }
     return;
   }
-  if (!now && down) {  // finger up: a tap, unless it was held
+  if (!now && down) {  // finger up: a tap or a swipe, unless it was held
     down = false;
     if (longDone || millis() - since < 30) return;
-    if (uiAlarmActive()) return appInput(IN_ACK);
-    if (first.y < 32) return appInput(IN_MUTE);
-    if (first.x < 80) return appInput(IN_LEFT);
-    if (first.x >= 240) return appInput(IN_RIGHT);
-    if (first.y < 100) return appInput(IN_UP);
-    if (first.y >= 170) return appInput(IN_DOWN);
-    appInput(IN_PRESS);
+    const int dx = last.x - first.x, dy = last.y - first.y;
+    if (abs(dx) > 50 && abs(dx) > 2 * abs(dy)) return appInput(uiAlarmActive() ? IN_ACK : dx < 0 ? IN_RIGHT : IN_LEFT);
+    if (abs(dy) > 50 && abs(dy) > 2 * abs(dx)) return appInput(uiAlarmActive() ? IN_ACK : dy < 0 ? IN_PAGE_DOWN : IN_PAGE_UP);
+    const UiInput in = uiTouchAt(first.x, first.y);
+    if (in != IN_NONE) appInput(in);
   }
 }
 
@@ -228,8 +230,9 @@ void setup() {
   tft.begin();
   tft.setRotation(1);  // landscape, USB port on the left
   touch.begin();
-  uiSetHints({"hold 1s: reset  3s: screen off  top: mute", "tap top/bottom: scroll  middle: open",
-              "tap middle or left: back", "top bar: mute  hold 3s: screen off", "tap anywhere: acknowledge"});
+  uiSetHints({"hold 1s: reset  3s: screen off  top: mute", "tap: open  arrows: scroll  swipe: screens",
+              "tap: back", "top bar: mute  hold 3s: screen off", "tap anywhere: acknowledge"});
+  uiSetTouch(true);
   uiBegin(tft, backlight);
 
   // Start the Wi-Fi driver before the traps take ~100 KB of heap: its receive

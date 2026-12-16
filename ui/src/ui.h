@@ -21,6 +21,9 @@ enum UiInput : uint8_t {
   IN_MUTE,     // buzzer on/off
   IN_DISPLAY,  // screen on/off
   IN_HOME,     // back to the breakers
+  IN_PAGE_UP,  // scroll a page (touch)
+  IN_PAGE_DOWN,
+  IN_NONE,     // a touch that means nothing where it landed
 };
 
 enum BootStep : uint8_t { BOOT_SD, BOOT_CONFIG, BOOT_TRAPS, BOOT_WIFI, BOOT_TIME, BOOT_PORTS, BOOT_STEPS };
@@ -88,6 +91,11 @@ struct UiHints {
   const char *alarm;     // acknowledge
 };
 void uiSetHints(const UiHints &hints);
+// A touch screen: the history gets scroll buttons and rows that open with a tap.
+void uiSetTouch(bool on);
+// What a tap at (x, y) means on the screen as it is now (a tap on a history row also
+// moves the cursor there). Pass the result to the app's input handler.
+UiInput uiTouchAt(int x, int y);
 // Turn the screen off after this long without input; 0 (the default) = never. An alarm
 // always turns it on.
 void uiSetSleep(unsigned long ms);
