@@ -13,6 +13,7 @@
 //   any tap on the alarm  acknowledge
 // USB (115200): the same "!" commands as the Wio; the event feed and the relayed rows
 // start once something is typed (the CH340 does not say when a terminal opens).
+#include <ArduinoJson.h>
 #include <FS.h>
 #include <SD.h>
 #include <SPI.h>
@@ -135,6 +136,32 @@ static bool sdBegin() {
   return SD.begin(SD_CS, sdSpi, 4000000);
 }
 
+// The CYD's own keys in /config/honeypot.json, read before the screen starts:
+//   "rotate_180": true                 the screen (and touch) upside down
+//   "touch": {"swap_xy": true, "flip_x": true, "flip_y": true}
+//                                      for a panel whose touch film is mounted another
+//                                      way (the defaults fit the ESP32-2432S028R)
+static bool rotate180 = false;
+
+static void readBoardConfig() {
+  if (!sdBegin()) return;  // the app mounts the card again and reports the error
+  File f = SD.open("/config/honeypot.json", FILE_READ);
+  if (!f) return;
+  JsonDocument doc;
+  if (!deserializeJson(doc, f)) {
+    rotate180 = doc["rotate_180"] | false;
+    JsonObjectConst t = doc["touch"];
+    touch.swapXY = t["swap_xy"] | touch.swapXY;
+    touch.flipX = t["flip_x"] | touch.flipX;
+    touch.flipY = t["flip_y"] | touch.flipY;
+  }
+  f.close();
+  if (rotate180) {  // the touch turns with the screen
+    touch.flipX = !touch.flipX;
+    touch.flipY = !touch.flipY;
+  }
+}
+
 static void beep(int ms) { tone(SPEAKER, 3000, ms); }
 
 static void reboot() {
@@ -227,8 +254,9 @@ void setup() {
   }
   pinMode(TFT_BL, OUTPUT);
   backlight(true);
+  readBoardConfig();
   tft.begin();
-  tft.setRotation(1);  // landscape, USB port on the left
+  tft.setRotation(rotate180 ? 3 : 1);  // landscape, USB port on the left (right if turned)
   touch.begin();
   uiSetHints({"hold 1s: reset  3s: screen off  top: mute", "tap: open  arrows: scroll  swipe: screens",
               "tap: back", "top bar: mute  hold 3s: screen off", "tap anywhere: acknowledge"});

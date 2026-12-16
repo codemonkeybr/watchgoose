@@ -101,6 +101,10 @@ function configFiles() {
   for (const k of ["rotate_minutes", "hold_minutes", "screen_sleep_minutes"]) {
     if (num(v[k]) !== undefined) honeypot[k] = num(v[k]);
   }
+  // Cheap Yellow Display: written only when changed from the defaults.
+  if (v.rotate_180) honeypot.rotate_180 = true;
+  const touch = { swap_xy: !!v.swap_xy, flip_x: !!v.flip_x, flip_y: !!v.flip_y };
+  if (!touch.swap_xy || !touch.flip_x || !touch.flip_y) honeypot.touch = touch;
 
   let alerts = null;
   const targets = [...$("targets").children].map((t) => {

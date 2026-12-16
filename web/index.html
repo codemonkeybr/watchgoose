@@ -62,6 +62,20 @@
     </details>
 
     <details>
+      <summary>Cheap Yellow Display only</summary>
+      <p class="hint">Ignored by the Wio Terminal. The touch settings fit the ESP32-2432S028R;
+        change them only if taps land in the wrong place.</p>
+      <label class="check"><input name="rotate_180" type="checkbox"> Turn the screen upside down
+        <small>(USB port on the right)</small></label>
+      <fieldset>
+        <legend>Touch film</legend>
+        <label class="check"><input name="swap_xy" type="checkbox" checked> Swap the X and Y axes</label>
+        <label class="check"><input name="flip_x" type="checkbox" checked> Reverse X (left and right)</label>
+        <label class="check"><input name="flip_y" type="checkbox" checked> Reverse Y (top and bottom)</label>
+      </fieldset>
+    </details>
+
+    <details>
       <summary>Remote alerts</summary>
       <p class="hint">Sent over HTTPS when a trap fires. Up to 4 targets.</p>
       <label>Alerts per hour, at most <input name="max_per_hour" type="number" min="1" placeholder="20"></label>

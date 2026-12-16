@@ -25,6 +25,8 @@ legend { padding: 0 6px; font-weight: 600; }
 label { display: block; margin: 8px 0; }
 input, select { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 6px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+label.check { display: flex; align-items: baseline; gap: 8px; }
+label.check input { display: inline; width: auto; margin: 0; }
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 details { margin: 12px 0; }
 summary { cursor: pointer; font-weight: 600; }
