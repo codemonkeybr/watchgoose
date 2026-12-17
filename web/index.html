@@ -31,7 +31,7 @@
     <li data-board="cyd">A Cheap Yellow Display (ESP32-2432S028R) and a USB cable that carries data.</li>
     <li>A microSD card (up to 16 GB, FAT32).</li>
     <li data-board="wio">Chrome or Edge on a desktop computer, for step 3 (Web Serial).</li>
-    <li data-board="cyd">A computer with Python 3, to flash the board.</li>
+    <li data-board="cyd">Chrome or Edge on a desktop computer, for step 2 (Web Serial).</li>
   </ul>
 </section>
 
@@ -132,17 +132,29 @@ venv/bin/python ambd_flash_tool.py flash -d /path/to/radio</pre>
 
 <section id="cyd-flash" data-board="cyd">
   <h2><span class="step">2</span> Flash the board</h2>
-  <p>One chip, one file.</p>
-  <ol>
-    <li>Download <a href="firmware/watchgoose-cyd.bin">watchgoose-cyd.bin</a>.</li>
-    <li>Connect the board by USB, then in a terminal (Python 3):
+  <p>Connect the board by USB, press the button and pick its serial port (usually
+  <b>USB Serial</b> or <b>CH340</b>). It takes about a minute; leave the page open.</p>
+  <p class="warn">This replaces everything on the board.</p>
+  <p id="noSerialCyd" class="warn hidden">This browser has no Web Serial: use Chrome or Edge on
+  a desktop computer, or the terminal commands below.</p>
+  <p><button id="cydBtn" class="primary">Flash the Cheap Yellow Display</button></p>
+  <progress id="cydProgress" max="1" value="0" class="hidden"></progress>
+  <pre id="cydLog" class="log"></pre>
+  <details>
+    <summary>Use a different firmware file</summary>
+    <p class="hint">A full 4 MB image for address 0, as built by
+    <code>boards/cyd/build.sh</code>.</p>
+    <input type="file" id="cydFile" accept=".bin">
+  </details>
+  <details>
+    <summary>From a terminal instead, or to save the board's firmware first</summary>
+    <p>Download <a href="firmware/watchgoose-cyd.bin">watchgoose-cyd.bin</a>, then (Python 3):</p>
 <pre>python3 -m venv venv
 venv/bin/pip install esptool                         # Windows: venv\Scripts\pip
-venv/bin/esptool write-flash 0 watchgoose-cyd.bin</pre></li>
-  </ol>
-  <p class="warn">This replaces everything on the board. To be able to go back, save it first:
-  <code>venv/bin/esptool read-flash 0 0x400000 backup.bin</code>. The backup holds whatever
-  the board knew, Wi-Fi passwords included.</p>
+venv/bin/esptool read-flash 0 0x400000 backup.bin    # optional: to be able to go back
+venv/bin/esptool write-flash 0 watchgoose-cyd.bin</pre>
+    <p class="hint">The backup holds whatever the board knew, Wi-Fi passwords included.</p>
+  </details>
 </section>
 
 <section data-board="wio">
@@ -165,9 +177,11 @@ sudo udevadm control --reload-rules</pre></li>
 <section data-board="cyd">
   <h2>If something goes wrong</h2>
   <ul>
-    <li><b>esptool finds no port:</b> try another USB cable (many only carry power). On
+    <li><b>The port does not show up:</b> try another USB cable (many only carry power). On
       Windows the board's CH340 chip may need its driver.</li>
-    <li><b>"Failed to connect":</b> hold the <code>BOOT</code> button while esptool starts.</li>
+    <li><b>"No bootloader answered":</b> hold the <code>BOOT</code> button, press the flash
+      button and pick the port, and let go when it says it is connected. Close any serial
+      monitor that has the port open.</li>
     <li><b>Linux:</b> add yourself to the <code>dialout</code> group (log out and in again).</li>
     <li><b>Taps land in the wrong place or the screen is upside down:</b> see <code>touch</code>
       and <code>rotate_180</code> under step 1.</li>

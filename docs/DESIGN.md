@@ -22,7 +22,7 @@ sdcard/        what goes on the SD card
 tools/         gen_traps.py (trap generator), sign_traps.py, make-sdcard.sh (the card template), sdpush.py (upload over
                USB), screenshot.py, make_ca_roots.sh, setup-toolchain.sh (pinned
                toolchain, also used by CI), build-site.sh (setup page + firmware)
-web/           setup page: SD card instructions, Web Serial flasher (samba.js)
+web/           setup page: SD card instructions, Web Serial flashers (samba.js: Wio, esp.js: CYD)
 .github/       CI: tests, fuzzing and firmware build on every push; a v* tag
                publishes a release with the firmware and the SD card files, and
                the setup page on GitHub Pages

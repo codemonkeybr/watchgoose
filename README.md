@@ -89,7 +89,8 @@ point `update_url` in `config/honeypot.json` at your fork, and sign what you pub
 ## Setting up a Cheap Yellow Display
 
 One ESP32 does everything, so there is one file to flash. Prepare the SD card as above
-(the setup page has a template), then flash `watchgoose-cyd.bin` from the latest release:
+(the setup page has a template). The setup page also flashes the board from Chrome or
+Edge. From a terminal instead, with `watchgoose-cyd.bin` from the latest release:
 
 ```bash
 pip install esptool

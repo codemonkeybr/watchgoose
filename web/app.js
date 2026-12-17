@@ -1,5 +1,6 @@
-// watchgoose setup page: the board choice, and the Web Serial flasher for the Wio Terminal.
+// watchgoose setup page: the board choice, and the Web Serial flashers.
 import { SamBA } from "./samba.js";
+import { EspLoader } from "./esp.js";
 
 const $ = (id) => document.getElementById(id);
 const WIO_VID = 0x2886, APP_PID = 0x802d, BOOT_PID = 0x002d;
@@ -152,6 +153,88 @@ $("flashBtn").addEventListener("click", async () => {
     else log("Failed: " + e.message + "\nSlide the power switch off and on, then try again.");
   } finally {
     $("pickBoot").classList.add("hidden");
+    btn.disabled = false;
+  }
+});
+
+// ---- Cheap Yellow Display ---------------------------------------------------------
+let cydFile = null;  // a .bin picked by hand instead of the release's
+
+const cydBox = $("cydLog");
+function cydLog(line) { cydBox.textContent += line + "\n"; cydBox.scrollTop = cydBox.scrollHeight; }
+
+if (!("serial" in navigator)) {
+  $("noSerialCyd").classList.remove("hidden");
+  $("cydBtn").disabled = true;
+}
+
+async function releaseImage() {
+  const r = await fetch("firmware/watchgoose-cyd.bin");
+  if (!r.ok) throw new Error(`firmware: HTTP ${r.status}`);
+  const data = new Uint8Array(await r.arrayBuffer());
+  const sums = await (await fetch("firmware/SHA256SUMS")).text();
+  const want = /^([0-9a-f]{64})\s+\S*watchgoose-cyd\.bin$/m.exec(sums);
+  if (!want || want[1] !== (await sha256hex(data))) throw new Error("firmware checksum does not match");
+  return data;
+}
+
+$("cydFile").addEventListener("change", async (ev) => {
+  const f = ev.target.files[0];
+  cydFile = f ? new Uint8Array(await f.arrayBuffer()) : null;
+  if (f) cydLog(`Using ${f.name} (${cydFile.length} bytes)`);
+});
+
+// Web Serial as the loader's transport. The port is reopened to change speed.
+async function serialTransport(port) {
+  let reader, writer;
+  const open = async (baudRate) => {
+    await port.open({ baudRate, bufferSize: 16384 });
+    reader = port.readable.getReader();
+    writer = port.writable.getWriter();
+  };
+  const close = async () => {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+    writer.releaseLock();
+    await port.close().catch(() => {});
+  };
+  await open(115200);
+  return {
+    write: (bytes) => writer.write(bytes),
+    read: async () => { const { value, done } = await reader.read(); return done ? null : value; },
+    setSignals: (signals) => port.setSignals(signals),
+    setBaud: async (baud) => { await close(); await open(baud); },
+    close,
+  };
+}
+
+$("cydBtn").addEventListener("click", async () => {
+  const btn = $("cydBtn"), bar = $("cydProgress");
+  btn.disabled = true;
+  cydBox.textContent = "";
+  let transport = null;
+  try {
+    cydLog("Pick the board's USB serial port in the list.");
+    // CH340, CP210x, FTDI: the USB serial chips these boards come with.
+    const port = await navigator.serial.requestPort(
+      { filters: [{ usbVendorId: 0x1A86 }, { usbVendorId: 0x10C4 }, { usbVendorId: 0x0403 }] });
+    const image = cydFile || await releaseImage();
+    transport = await serialTransport(port);
+    const loader = new EspLoader(transport, { log: cydLog });
+    await loader.connect();
+    cydLog("Connected to the ESP32.");
+    bar.classList.remove("hidden");
+    bar.value = 0;
+    const t0 = performance.now();
+    await loader.flash(image, (done, total) => { bar.value = done / total; });
+    cydLog(`Written and verified ${image.length} bytes in ${((performance.now() - t0) / 1000).toFixed(0)} s.`);
+    await loader.hardReset();
+    cydLog("Restarting the board. Done: the goose is on watch.");
+  } catch (e) {
+    if (e.name === "NotFoundError") cydLog("No port picked.");
+    else cydLog("Failed: " + e.message + "\nUnplug the board, plug it in again and retry.");
+  } finally {
+    if (transport) await transport.close();
     btn.disabled = false;
   }
 });
