@@ -11,6 +11,8 @@
 //      {"format": "opencanary", "url": "https://siem.example/ingest", "token": "..."},
 //      {"format": "json", "url": "http://10.0.0.5:8080/watchgoose"}]}
 // min_severity: any (every connection, trap or not), low, medium, high, critical.
+// updates: false to not be told when a new trap bundle is installed (the default is to
+// tell every target whatever its min_severity; OpenCanary targets never are).
 // token: optional, sent as "Authorization: Bearer <token>" (ntfy, opencanary, json).
 #pragma once
 #include <stddef.h>
@@ -23,6 +25,7 @@ enum AlertFormat : uint8_t { FMT_NTFY, FMT_TELEGRAM, FMT_OPENCANARY, FMT_JSON };
 struct AlertTarget {
   AlertFormat format;
   uint8_t minSeverity;  // a Severity value from traps.h; 0 = any connection
+  bool updates;         // also send device notices (new traps)
   Url url;
   char token[96];
   char chatId[32];
@@ -58,6 +61,7 @@ struct AlertEvent {
   char user[48];     // captured login, "" if none
   char pass[48];
   int repeats;       // similar events folded into this one since the last alert
+  bool notice;       // not an attack: title is a message from the device (new traps)
 };
 
 // The request for one target: path (with any query), extra header lines (each ending

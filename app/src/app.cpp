@@ -68,6 +68,7 @@ static EventPool eventPool;
 static void loadAlerts();
 static void restoreState();
 static void queueAlert(const AlertEvent &e);
+static void queueNotice();
 
 static const int CAPTURE = 768;    // the radio never sends more per request
 static const int CHUNK = 300;      // reply bytes per $SEND row
@@ -175,6 +176,13 @@ static char portText[48] = "";
 static int events = 0, hitsTotal = 0, dropped = 0;
 static int rotateIndex = 0;
 
+// A newly installed bundle, shown until someone dismisses it (kept in /state.json).
+static struct {
+  uint32_t version;  // 0: nothing to announce
+  int traps, delta;
+  char at[16];
+} news;
+
 // /state.json remembers which rotating port was open, so after a restart the goose
 // goes on with the next one instead of always starting from the first: every port
 // gets its turn even when the board is restarted often. Written on each rotation
@@ -186,6 +194,12 @@ static void saveState() {
   JsonDocument doc;
   doc["rotate_index"] = rotateIndex;
   doc["rotate_port"] = nRotate ? rotatePorts[rotateIndex % nRotate] : 0;
+  if (news.version) {
+    doc["news"]["version"] = news.version;
+    doc["news"]["traps"] = news.traps;
+    doc["news"]["delta"] = news.delta;
+    doc["news"]["at"] = news.at;
+  }
   File f = SD.open(STATE_FILE, FILE_WRITE);
   if (!f) return;
   serializeJson(doc, f);
@@ -193,13 +207,19 @@ static void saveState() {
 }
 
 static void restoreState() {
-  if (!sdOk || !nRotate) return;
+  if (!sdOk) return;
   File f = SD.open(STATE_FILE, FILE_READ);
   if (!f) return saveState();  // first boot: remember the start, so the next boot moves on
   JsonDocument doc;
   const bool ok = !deserializeJson(doc, f);
   f.close();
-  if (ok && doc["rotate_index"].is<int>()) rotateIndex = ((doc["rotate_index"].as<int>() + 1) % nRotate + nRotate) % nRotate;
+  if (ok && (news.version = doc["news"]["version"] | 0UL)) {
+    news.traps = doc["news"]["traps"] | 0;
+    news.delta = doc["news"]["delta"] | 0;
+    strlcpy(news.at, doc["news"]["at"] | "", sizeof(news.at));
+    uiTrapsUpdated(news.version, news.traps, news.delta, news.at);
+  }
+  if (ok && nRotate && doc["rotate_index"].is<int>()) rotateIndex = ((doc["rotate_index"].as<int>() + 1) % nRotate + nRotate) % nRotate;
   saveState();  // a restart loop still walks through the ports
 }
 static unsigned long lastRotate = 0;
@@ -512,7 +532,7 @@ static void updateFinish(const char *result, uint16_t color) {
   logEvent(ev);
   char line[60];
   snprintf(line, sizeof(line), "traps update: %s", result);
-  uiNotice(line, color);
+  if (color != TFT_GREEN) uiNotice(line, color);  // an install has its own banner
   strlcpy(lastUpdate, result, sizeof(lastUpdate));
   up.stage = UP_IDLE;
   nextUpdateAt = updateEveryMs ? millis() + updateEveryMs : 0;
@@ -530,6 +550,18 @@ static void updateStart() {
   if (!parseUrl(updateUrl, up.url)) return updateFinish("bad update_url", TFT_ORANGE);
   up.stage = UP_META;
   updateRequest("update.json");
+}
+
+// A new bundle is in: on the screen until dismissed, and to the alert targets.
+static void announceUpdate(int delta) {
+  news.version = installedVersion;
+  news.traps = trapsCount();
+  news.delta = delta;
+  news.at[0] = 0;
+  if (now()) formatTime(news.at, sizeof(news.at), "%b %d %H:%M", true);
+  saveState();
+  uiTrapsUpdated(news.version, news.traps, news.delta, news.at);
+  queueNotice();
 }
 
 static void updateInstall() {
@@ -559,7 +591,9 @@ static void updateInstall() {
     f.close();
   }
   installedVersion = up.info.version;
+  const int before = trapsCount();
   trapsLoad(nullptr);
+  announceUpdate(trapsCount() - before);
   char result[48];
   snprintf(result, sizeof(result), "installed v%lu, %d traps", (unsigned long)installedVersion,
            trapsCount());
@@ -685,6 +719,8 @@ static void loadAlerts() {
   limiterReset(limiter);
 }
 
+static void pushAlert(const AlertEvent &e, uint8_t mask, int repeats);
+
 static void queueAlert(const AlertEvent &e) {
   if (!alertsOn) return;
   uint8_t mask = 0;
@@ -695,6 +731,10 @@ static void queueAlert(const AlertEvent &e) {
   if (!limiterAdmit(limiter, e.src, e.trap[0] ? e.trap : e.service, millis() / 1000, alertCfg.maxPerHour,
                     repeats))
     return;
+  pushAlert(e, mask, repeats);
+}
+
+static void pushAlert(const AlertEvent &e, uint8_t mask, int repeats) {
   if (alertCount == ALERT_QUEUE) {  // full: the oldest goes
     if (al.busy) return;            // ...unless it is being sent right now
     alertHead = (alertHead + 1) % ALERT_QUEUE;
@@ -707,6 +747,27 @@ static void queueAlert(const AlertEvent &e) {
   p.mask = mask;
   p.tries = 0;
   alertCount++;
+}
+
+// "New traps" to every target that wants it, whatever its min_severity and outside the
+// hourly cap: it happens at most once per update check.
+static void queueNotice() {
+  if (!alertsOn) return;
+  uint8_t mask = 0;
+  for (int i = 0; i < alertCfg.count; i++)
+    if (alertCfg.targets[i].updates && alertCfg.targets[i].format != FMT_OPENCANARY) mask |= 1 << i;
+  if (!mask) return;
+  AlertEvent e = {};
+  e.notice = true;
+  const unsigned long day = news.version / 100;  // YYYYMMDD
+  const int n = snprintf(e.title, sizeof(e.title), "new traps %04lu-%02lu-%02lu: %d in total", day / 10000,
+                         day / 100 % 100, day % 100, news.traps);
+  if (news.delta && n < (int)sizeof(e.title)) snprintf(e.title + n, sizeof(e.title) - n, " (%+d)", news.delta);
+  if (now()) {
+    formatTime(e.utc, sizeof(e.utc), "%Y-%m-%d %H:%M:%S", false);
+    formatTime(e.local, sizeof(e.local), "%Y-%m-%d %H:%M:%S", true);
+  }
+  pushAlert(e, mask, 0);
 }
 
 static const char *formatName(AlertFormat f) {
@@ -945,7 +1006,12 @@ void appInput(UiInput in) {
     muted = !muted;
     uiSetMuted(muted);
   }
+  const bool pending = uiUpdatePending();
   uiInput(in);
+  if (pending && !uiUpdatePending()) {  // dismissed: do not bring it back after a restart
+    news.version = 0;
+    saveState();
+  }
 }
 
 // USB lines starting with "!" are for this chip; anything else goes to the radio.

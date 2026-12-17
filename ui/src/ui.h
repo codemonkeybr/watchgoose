@@ -76,6 +76,11 @@ void uiSetSystem(const UiSystem &s);
 void uiEvent(const UiEvent &e);          // every logged connection
 void uiNotice(const char *text, uint16_t color);  // one-line message (update result...)
 
+// A new trap bundle was installed: stays on the main screen until dismissed there
+// (IN_ACK, or a tap on its OK button). version: YYYYMMDDNN; when: local time or "".
+void uiTrapsUpdated(uint32_t version, int traps, int delta, const char *when);
+bool uiUpdatePending();  // not dismissed yet
+
 void uiInput(UiInput in);
 void uiLoop();  // animations and timed redraws: call it often
 

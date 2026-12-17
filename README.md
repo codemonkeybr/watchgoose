@@ -41,7 +41,9 @@ the goose also tells you remotely: a notification through [ntfy](https://ntfy.sh
 Telegram message from your bot, or the event in [OpenCanary](https://github.com/thinkst/opencanary)'s
 JSON format for whatever already reads OpenCanary logs. Each target can ask only for
 the attacks that matter (`min_severity`), repeats are folded, and the number of alerts
-per hour is capped, so a port scan does not empty your battery. Alerts go out over
+per hour is capped, so a port scan does not empty your battery. Every target except
+OpenCanary is also told when a new trap bundle is installed (`"updates": false` to
+turn that off), and the screen says so until you dismiss it. Alerts go out over
 HTTPS with the server's certificate checked.
 
 ## Boards

@@ -53,6 +53,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   take(d, n, e.service, sizeof(e.service));
   e.severity = size ? data[0] % 6 : 0;
   e.repeats = size;
+  e.notice = size > 1 && (data[1] & 1);
   extractLogin("telnet", (const char *)data, size, e.user, sizeof(e.user), e.pass, sizeof(e.pass));
   extractLogin("ftp", (const char *)data, size, e.user, sizeof(e.user), e.pass, sizeof(e.pass));
   for (int i = 0; i < c.count; i++) {

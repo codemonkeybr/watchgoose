@@ -77,6 +77,7 @@ bool parseAlertConfig(const char *json, size_t len, AlertConfig &out) {
     char format[16];
     snprintf(format, sizeof(format), "%s", a["format"] | "?");
     t.minSeverity = severityFrom(a["min_severity"]);
+    t.updates = a["updates"] | true;
     const char *token = a["token"] | "";
     if (strlen(token) >= sizeof(t.token) || !cleanToken(token)) {
       problem(out, index, format, "token too long or has spaces/commas");
@@ -131,6 +132,12 @@ static void appendf(char *out, size_t size, const char *format, const char *valu
 static void summary(const char *name, const AlertEvent &e, char *out, size_t size) {
   out[0] = 0;
   char line[200];
+  if (e.notice) {
+    snprintf(line, sizeof(line), "%s: %s", name, e.title);
+    appendf(out, size, "%s\n", line);
+    if (e.local[0]) appendf(out, size, "at %s", e.local);
+    return;
+  }
   if (e.trap[0])
     snprintf(line, sizeof(line), "%s: %s %s (%s)", name, e.trap, e.title, severityText(e.severity));
   else
@@ -179,15 +186,18 @@ bool buildAlert(const AlertTarget &t, const char *name, const AlertEvent &e, Ale
   char auth[128] = "";
   if (t.token[0]) snprintf(auth, sizeof(auth), "Authorization: Bearer %s\r\n", t.token);
 
+  if (e.notice && t.format == FMT_OPENCANARY) return false;  // its format is for attacks
+
   if (t.format == FMT_NTFY) {
     char title[120], safe[120];
-    if (e.trap[0]) snprintf(title, sizeof(title), "watchgoose %s: %s", name, e.trap);
+    if (e.notice) snprintf(title, sizeof(title), "watchgoose %s: traps updated", name);
+    else if (e.trap[0]) snprintf(title, sizeof(title), "watchgoose %s: %s", name, e.trap);
     else snprintf(title, sizeof(title), "watchgoose %s: %s from %s", name, e.service, e.src);
     headerSafe(safe, sizeof(safe), title);
     const int priority = e.severity >= SEV_CRITICAL ? 5 : e.severity >= SEV_HIGH ? 4 : 3;
     const int n = snprintf(out.headers, sizeof(out.headers),
                            "Content-Type: text/plain\r\nTitle: %s\r\nPriority: %d\r\nTags: %s\r\n%s", safe,
-                           priority, e.severity >= SEV_HIGH ? "rotating_light" : "eyes", auth);
+                           priority, e.notice ? "package" : e.severity >= SEV_HIGH ? "rotating_light" : "eyes", auth);
     if (n >= (int)sizeof(out.headers)) return false;
     strncpy(out.body, text, sizeof(out.body) - 1);
     return true;
@@ -226,6 +236,11 @@ bool buildAlert(const AlertTarget &t, const char *name, const AlertEvent &e, Ale
     }
     d["WATCHGOOSE_SEVERITY"] = severityText(e.severity);
     if (e.repeats) d["WATCHGOOSE_REPEATS"] = e.repeats;
+  } else if (e.notice) {  // FMT_JSON
+    doc["node"] = name;
+    doc["time"] = e.utc;
+    doc["event"] = "update";
+    doc["message"] = e.title;
   } else {  // FMT_JSON
     doc["node"] = name;
     doc["time"] = e.utc;

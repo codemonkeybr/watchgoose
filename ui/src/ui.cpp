@@ -108,6 +108,10 @@ static char notice[60] = "";
 static uint16_t noticeColor = TEXT;
 static unsigned long noticeUntil = 0;
 
+static uint32_t updatedVersion = 0;  // 0: no new bundle to announce
+static int updatedTraps = 0, updatedDelta = 0;
+static char updatedAt[16] = "";
+
 static UiHints hints = {"C hold: screen off  B mute  A reset", "up/down scroll  press: details",
                         "press or left: back", "C home  B mute", "A: acknowledge"};
 
@@ -446,6 +450,26 @@ static void drawTile(int i) {
   drawTileFooter(i);
 }
 
+static bool anyTripped() {
+  for (int i = 0; i < nBreakers; i++)
+    if (breakers[i].state == 2) return true;
+  return false;
+}
+
+// The button that dismisses the update banner, right of it.
+static const int OK_X = W - 54, OK_Y = TILE_Y + TILE_H + 10, OK_W = 50, OK_H = 48;
+
+static void drawOkButton() {
+  tft->fillRoundRect(OK_X, OK_Y, OK_W, OK_H, 6, PANEL2);
+  tft->drawRoundRect(OK_X, OK_Y, OK_W, OK_H, 6, GREEN);
+  useFont(BOLD);
+  text("OK", OK_X + OK_W / 2, OK_Y + (touchMode ? 14 : 7), GREEN, TC_DATUM);
+  if (!touchMode) {
+    useFont(1);
+    text("key A", OK_X + OK_W / 2, OK_Y + 32, DIM, TC_DATUM);
+  }
+}
+
 static void drawLastCapture() {
   const int y = TILE_Y + TILE_H + 6;
   tft->fillRect(0, y, W, H - BOTTOM - y - 1, BG);
@@ -457,16 +481,26 @@ static void drawLastCapture() {
       break;
     }
   }
-  bool tripped = false;
-  for (int i = 0; i < nBreakers; i++) tripped |= breakers[i].state == 2;
+  const bool tripped = anyTripped();
   // the screen bezel hides the first pixels: start 2 in
   if (tripped) drawSprite(ATTACK_UP, 2, y - 3, 2, BG);  // on guard until the breakers are reset
   else drawGoose(2, y - 2, 2, false, BG);
   const int tx = tripped ? 90 : 76;
+  const bool announce = updatedVersion && !tripped;  // an attack comes first
   useFont(1);
-  text("LAST CAPTURE", tx, y + 2, DIM);
+  text(announce ? "TRAPS UPDATED" : "LAST CAPTURE", tx, y + 2, announce ? GREEN : DIM);
   char s[64];
-  if (!last) {
+  if (announce) {
+    useFont(BOLD);
+    const unsigned long d = updatedVersion / 100;  // YYYYMMDD
+    snprintf(s, sizeof(s), "bundle %04lu-%02lu-%02lu", d / 10000, d / 100 % 100, d % 100);
+    text(s, tx, y + 14, GREEN);
+    useFont(2);
+    int n = snprintf(s, sizeof(s), "%d traps", updatedTraps);
+    if (updatedDelta) n += snprintf(s + n, sizeof(s) - n, " (%+d)", updatedDelta);
+    if (updatedAt[0]) snprintf(s + n, sizeof(s) - n, ", %s", updatedAt);
+    text(s, tx, y + 34, TEXT);
+  } else if (!last) {
     useFont(BOLD);
     text("all quiet", tx, y + 14, GREEN);
   } else {
@@ -478,7 +512,9 @@ static void drawLastCapture() {
     text(s, tx, y + 34, TEXT);
   }
   useFont(1);
-  if (noticeUntil && (long)(noticeUntil - millis()) > 0) {
+  if (announce) {
+    drawOkButton();
+  } else if (noticeUntil && (long)(noticeUntil - millis()) > 0) {
     fit(notice, s, sizeof(s), W - 170);
     text(s, W - 6, y + 2, noticeColor, TR_DATUM);
   } else {
@@ -944,6 +980,16 @@ void uiEvent(const UiEvent &e) {
   }
 }
 
+bool uiUpdatePending() { return updatedVersion != 0; }
+
+void uiTrapsUpdated(uint32_t version, int traps, int delta, const char *when) {
+  updatedVersion = version;
+  updatedTraps = traps;
+  updatedDelta = delta;
+  snprintf(updatedAt, sizeof(updatedAt), "%s", when);
+  if (screen == SCR_BREAKERS && !alarmUp) drawLastCapture();
+}
+
 void uiNotice(const char *t, uint16_t color) {
   snprintf(notice, sizeof(notice), "%s", t);
   noticeColor = color;
@@ -976,7 +1022,9 @@ void uiInput(UiInput in) {
     if (screen != SCR_BREAKERS) show(SCR_BREAKERS);
     return;
   }
-  if (in == IN_ACK) {  // reset tripped breakers
+  if (in == IN_ACK) {  // reset tripped breakers, dismiss the update banner
+    // Only a banner that is showing counts as seen: a tripped breaker hides it.
+    if (screen == SCR_BREAKERS && !anyTripped()) updatedVersion = 0;
     for (int i = 0; i < nBreakers; i++)
       if (breakers[i].state) breakers[i].state = 0;
     if (screen == SCR_BREAKERS) drawBreakers();
@@ -1031,6 +1079,9 @@ UiInput uiTouchAt(int x, int y) {
     historySel = k;
     return IN_PRESS;
   }
+  if (screen == SCR_BREAKERS && updatedVersion && !anyTripped() && x >= OK_X - 8 && y >= OK_Y - 8 &&
+      y < H - BOTTOM)
+    return IN_ACK;
   if (x < 80) return IN_LEFT;
   if (x >= W - 80) return IN_RIGHT;
   return IN_NONE;

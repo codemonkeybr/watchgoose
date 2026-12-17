@@ -98,6 +98,18 @@ int main() {
   check("ntfy headers cannot be split by attacker data", !strstr(r.headers, "\r\nInjected"));
   check("ntfy priority for high", strstr(r.headers, "Priority: 4\r\n") != nullptr);
 
+  AlertEvent n = {};
+  n.notice = true;
+  strcpy(n.title, "new traps 2026-12-17: 401 in total (+3)");
+  check("update notice on by default", c.targets[0].updates && c.targets[1].updates);
+  check("notice to ntfy", buildAlert(c.targets[0], c.name, n, r) && strstr(r.headers, "traps updated") &&
+                              strstr(r.headers, "Priority: 3\r\n") && strstr(r.body, "401 in total"));
+  check("notice to telegram", buildAlert(c.targets[1], c.name, n, r) && strstr(r.body, "lab: new traps"));
+  check("no notice for opencanary", !buildAlert(c.targets[2], c.name, n, r));
+  const char *quiet = R"({"alerts":[{"format":"json","url":"http://h/","updates":false}]})";
+  AlertConfig q;
+  check("updates can be turned off", parseAlertConfig(quiet, strlen(quiet), q) && !q.targets[0].updates);
+
   char user[48], pass[48];
   const char telnet[] = "\xff\xfd\x01\xff\xfd\x1f" "root\r\0admin123\r\n";
   extractLogin("telnet", telnet, sizeof(telnet) - 1, user, sizeof(user), pass, sizeof(pass));
