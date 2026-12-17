@@ -46,3 +46,9 @@ progress { width: 100%; height: 14px; accent-color: var(--accent); }
 .warn { color: var(--warn); }
 .hidden { display: none !important; }
 footer { color: var(--muted); text-align: center; margin-top: 32px; }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.9rem; }
+td { border-top: 1px solid var(--line); padding: 5px 10px 5px 0; vertical-align: top; }
+td:first-child, td:nth-child(2) { white-space: nowrap; }
+.sev-critical { color: var(--warn); }
+.sev-high { color: var(--accent); }
+.sev-medium, .sev-low, .sev-info, .sev-unknown { color: var(--muted); }

@@ -10,6 +10,10 @@ Writes  sdcard/cves/CVE-*.json, sdcard/cves/manifest.json, traps-report.md
 A trap lists what an attack request looks like; the Wio compares each request it
 receives against them. Only CVEs that CISA lists as exploited (KEV) and that have an
 HTTP template are converted. Traps with "source": "manual" are never touched.
+
+"added" is the day (UTC) a trap entered the bundle, kept from then on; the changelog
+page (web/changelog.html) lists traps by it. A trap without one, including a new
+hand-written one, gets today's date.
 """
 import argparse
 import hashlib
@@ -254,17 +258,23 @@ def main():
 
     drop_shared(made, skipped)
 
+    today = time.strftime("%Y-%m-%d", time.gmtime())
     files = {}
     for old in TRAPS.glob("*.json"):
         if old.name in ("manifest.json", "update.json"):  # not traps
             continue
         data = json.loads(old.read_text())
         if data.get("source") == "manual":
+            if "added" not in data:  # the only change ever made to a hand-written trap
+                write_json(old, data | {"added": today})
             files[old.name] = hashlib.sha256(old.read_bytes()).hexdigest()
             made.pop(old.stem, None)  # a hand-written trap wins over a generated one
         elif old.stem not in made:
             old.unlink()  # no longer generated
+        elif "added" in data:
+            made[old.stem]["added"] = data["added"]
     for cve, trap in made.items():
+        trap.setdefault("added", today)
         files[f"{cve}.json"] = write_json(TRAPS / f"{cve}.json", trap)
 
     # Every trap again, one per line, in one file: the device loads this instead of
