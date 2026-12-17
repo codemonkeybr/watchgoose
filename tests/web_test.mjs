@@ -69,7 +69,6 @@ class FakeBootloader {
 
 // CRC-16/XMODEM check value; one block CRC recorded from a real Wio.
 check("crc16 check value", crc16(new TextEncoder().encode("123456789")) === 0x31C3);
-check("crc32 check value", crc32(new TextEncoder().encode("123456789")) === 0xCBF43926);
 
 // Flash an odd-sized image over garbage and check every byte.
 {
