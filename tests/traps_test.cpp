@@ -36,6 +36,9 @@ int main(int argc, char **argv) {
   check("Zyxel ViewLog", "POST /cgi-bin/ViewLog.asp HTTP/1.1\r\nHost: x\r\n\r\nremote_submit_Flag=1&remote_host=%3Bcd+%2Ftmp%3Bwget", "CVE-2017-18368");
   check("Tenda setUsbUnload", "POST /goform/setUsbUnload/.js HTTP/1.1\r\nHost: x\r\n\r\ndeviceName=%3Bwget%20x", "CVE-2020-10987");
   check("telnet busybox", "root\r\nenable\r\nsystem\r\nshell\r\nsh\r\n/bin/busybox MIRAI\r\n", "FAM-cmd-injection");
+  check("NemesIIS exploit", "GET /(X(A))/:%E2%80%9D,1)%E2%80%A8/.../Windows/WinSxS/x86_netfx4-aspnet_webadmin_b03f/default.aspx/ssss/..?\\..\\..\\?x HTTP/1.1\r\nHost: x\r\n\r\n", "CVE-2026-142748");
+  check("NemesIIS other payload", "GET /(X(1))/x%E2%80%A8y HTTP/1.1\r\nHost: x\r\n\r\n", "CVE-2026-142748");
+  check("IIS cookieless traversal", "GET /(X(A))/abcdefgh/ssssss/..?abcdef123 HTTP/1.1\r\nHost: x\r\n\r\n", "CVE-2026-105519");
   check("plain root page", "GET / HTTP/1.1\r\nHost: x\r\nUser-Agent: Mozilla/5.0\r\n\r\n", nullptr);
   check("favicon", "GET /favicon.ico HTTP/1.1\r\nHost: x\r\n\r\n", nullptr);
   check("robots", "GET /robots.txt HTTP/1.1\r\nHost: x\r\n\r\n", nullptr);

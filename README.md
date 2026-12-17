@@ -20,7 +20,7 @@ every attempt to its SD card.
 
 - Pretends to be several machines at once: an old Apache, a Telnet/SSH/FTP box, an
   ISP router's TR-069 and UPnP services (the ports Mirai-family botnets go for).
-- Recognises 398 attacks: every exploited CVE (CISA KEV) with a usable public
+- Recognises over 500 attacks: every exploited CVE (CISA KEV) with a usable public
   detection template, plus hand-written traps for attack families (Log4Shell,
   Shellshock, path traversal, command injection, router botnets, web shells...).
 - Answers like the vulnerable product would, so an attacker moves on to the next
