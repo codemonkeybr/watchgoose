@@ -20,6 +20,7 @@ struct AppBoard {
   void (*beep)(int ms);  // one short alarm tone
   void (*reboot)();
   void (*startDecoys)(); // called once the traps are loaded
+  int rotating;          // rotating ports open at once: 0 = 1 (the Wio), at most 2
 };
 
 void appBegin(const AppBoard &board);  // loads config and traps: takes a few seconds

@@ -36,7 +36,7 @@
 //                  $ABORT,id                      stop a download
 //
 // The RTL8720's network stack allows 8 sockets: 4 listeners leave room for 3 clients
-// and NTP. Realtek's printf rejects %lu and %u: format everything with %d.
+// and NTP. A board with more sockets asks for more clients (DecoyBoard). Realtek's printf rejects %lu and %u: format everything with %d.
 #include "decoys.h"
 
 #include "net.h"
@@ -72,8 +72,8 @@ struct Conn {
   unsigned long opened, lastByte, asked;
 };
 
-static const int MAX_PORTS = 4;
-static const int MAX_CLIENTS = 3;
+static const int MAX_PORTS = 5;
+static const int MAX_CLIENTS = 6;
 static const unsigned long QUIET_MS = 1500;  // client silent this long: done
 static const unsigned long LIFE_MS = 10000;  // hard limit per client
 static const unsigned long ANSWER_MS = 3000; // main must answer a $REQ within this
@@ -255,8 +255,9 @@ static void acceptClient(int index) {
   const int sock = net_accept(listeners[index], ip);
   if (sock < 0) return;
   Conn *c = nullptr;
-  for (Conn &slot : clients)
-    if (slot.sock < 0) c = &slot;
+  const int limit = board.clients ? min(board.clients, MAX_CLIENTS) : 3;
+  for (int i = 0; i < limit; i++)
+    if (clients[i].sock < 0) c = &clients[i];
   if (!c) {
     net_close(sock);
     Row r("BUSY");

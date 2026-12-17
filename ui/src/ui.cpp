@@ -73,9 +73,9 @@ struct Breaker {
   unsigned long activityMs;
   int lever;         // 0 = up (on) .. 20 = down (tripped); animated
 };
-static Breaker breakers[4];
+static Breaker breakers[5];
 static int nBreakers = 0;
-static uint16_t nextPort = 0;
+static uint16_t nextPorts[5] = {};  // by tile
 static long rotationLeft = -1, rotationPeriod = 600;
 static bool rotationHeld = false;
 
@@ -352,12 +352,15 @@ static void drawBoot() {
 
 // ---- breakers -------------------------------------------------------------------------
 
-static const int TILE_Y = 28, TILE_W = 74, TILE_H = 124;
-static int tileX(int i) { return 6 + i * (TILE_W + 4); }
+static const int TILE_Y = 28, TILE_H = 124;
+// Four breakers are wide; a fifth makes them all narrower.
+static bool narrow() { return nBreakers > 4; }
+static int tileW() { return narrow() ? 60 : 74; }
+static int tileX(int i) { return (narrow() ? 4 : 6) + i * (tileW() + (narrow() ? 3 : 4)); }
 
 static void drawLever(int i) {
   const Breaker &b = breakers[i];
-  const int x = tileX(i) + 17, y = TILE_Y + 46;
+  const int x = tileX(i) + (tileW() - 40) / 2, y = TILE_Y + 46;
   tft->fillRoundRect(x, y, 40, 50, 4, rgb(14, 20, 30));  // housing
   tft->drawRoundRect(x, y, 40, 50, 4, EDGE);
   tft->fillRect(x + 18, y + 6, 4, 38, rgb(4, 8, 14));      // slot
@@ -373,35 +376,35 @@ static void drawLever(int i) {
 static void drawTileFooter(int i) {
   const Breaker &b = breakers[i];
   const int x = tileX(i), y = TILE_Y + TILE_H - 26;
-  tft->fillRect(x + 3, y, TILE_W - 6, 23, PANEL);
+  tft->fillRect(x + 3, y, tileW() - 6, 23, PANEL);
   useFont(1);
   char s[24];
   if (b.rotating && b.state != 2) {
     if (rotationHeld) {
-      text("HELD", x + TILE_W / 2, y + 2, AMBER, TC_DATUM);
+      text("HELD", x + tileW() / 2, y + 2, AMBER, TC_DATUM);
     } else if (rotationLeft >= 0) {
       snprintf(s, sizeof(s), "%ld:%02ld", rotationLeft / 60, rotationLeft % 60);
-      text(s, x + TILE_W / 2, y + 2, TEXT, TC_DATUM);
+      text(s, x + tileW() / 2, y + 2, TEXT, TC_DATUM);
     }
-    const int bw = TILE_W - 16;
+    const int bw = tileW() - 16;
     tft->drawRect(x + 8, y + 12, bw, 4, EDGE);
     if (rotationPeriod > 0 && rotationLeft >= 0 && !rotationHeld)
       tft->fillRect(x + 8, y + 12, bw * (rotationPeriod - rotationLeft) / rotationPeriod, 4, ACCENT);
-    if (nextPort) {
-      snprintf(s, sizeof(s), "next %u", nextPort);
-      text(s, x + TILE_W / 2, y + 17, DIM, TC_DATUM);
+    if (nextPorts[i]) {
+      snprintf(s, sizeof(s), narrow() ? "> %u" : "next %u", nextPorts[i]);
+      text(s, x + tileW() / 2, y + 17, DIM, TC_DATUM);
     }
     return;
   }
   if (b.state == 2) {
     snprintf(s, sizeof(s), "TRIP %s", b.at);
-    text(s, x + TILE_W / 2, y + 4, severityColor(b.severity), TC_DATUM);
-    text(severityText(b.severity), x + TILE_W / 2, y + 14, DIM, TC_DATUM);
+    text(s, x + tileW() / 2, y + 4, severityColor(b.severity), TC_DATUM);
+    text(severityText(b.severity), x + tileW() / 2, y + 14, DIM, TC_DATUM);
   } else if (b.state == 1) {
     snprintf(s, sizeof(s), "seen %s", b.at);
-    text(s, x + TILE_W / 2, y + 8, AMBER, TC_DATUM);
+    text(s, x + tileW() / 2, y + 8, AMBER, TC_DATUM);
   } else {
-    text("armed", x + TILE_W / 2, y + 8, GREEN, TC_DATUM);
+    text("armed", x + tileW() / 2, y + 8, GREEN, TC_DATUM);
   }
 }
 
@@ -427,24 +430,25 @@ static void drawTile(int i) {
   const Breaker &b = breakers[i];
   const int x = tileX(i);
   const uint16_t border = b.state == 2 ? severityColor(b.severity) : b.state == 1 ? AMBER : EDGE;
-  tft->fillRoundRect(x, TILE_Y, TILE_W, TILE_H, 6, PANEL);
-  tft->drawRoundRect(x, TILE_Y, TILE_W, TILE_H, 6, border);
-  if (b.state == 2) tft->drawRoundRect(x + 1, TILE_Y + 1, TILE_W - 2, TILE_H - 2, 5, border);
+  tft->fillRoundRect(x, TILE_Y, tileW(), TILE_H, 6, PANEL);
+  tft->drawRoundRect(x, TILE_Y, tileW(), TILE_H, 6, border);
+  if (b.state == 2) tft->drawRoundRect(x + 1, TILE_Y + 1, tileW() - 2, TILE_H - 2, 5, border);
   char s[8];
   snprintf(s, sizeof(s), "%u", b.port);
   useFont(b.port > 9999 ? BOLD : BOLD12);
-  text(s, x + TILE_W / 2, TILE_Y + 8, TEXT, TC_DATUM);
+  text(s, x + tileW() / 2, TILE_Y + 8, TEXT, TC_DATUM);
   useFont(2);
-  text(serviceOf(b.port), x + TILE_W / 2, TILE_Y + 29, DIM, TC_DATUM);
+  text(serviceOf(b.port), x + tileW() / 2, TILE_Y + 29, DIM, TC_DATUM);
   const uint16_t light = b.state == 2 ? severityColor(b.severity) : b.state == 1 ? AMBER : GREEN;
-  tft->fillCircle(x + TILE_W - 10, TILE_Y + 37, 4, light);
+  const int markY = TILE_Y + (narrow() ? 68 : 37);
+  tft->fillCircle(x + tileW() - (narrow() ? 5 : 10), markY, narrow() ? 3 : 4, light);
   if (b.rotating) {  // a small circular arrow: this decoy rotates
-    const int cx = x + 10, cy = TILE_Y + 37;
+    const int cx = x + (narrow() ? 5 : 10), cy = markY;
     tft->drawCircle(cx, cy, 5, ACCENT);
     tft->fillRect(cx, cy - 6, 6, 5, PANEL);
     tft->fillTriangle(cx, cy - 8, cx, cy - 2, cx + 4, cy - 5, ACCENT);
-    tft->drawFastHLine(x + 6, TILE_Y + 1, TILE_W - 12, ACCENT);
-    tft->drawFastHLine(x + 6, TILE_Y + 2, TILE_W - 12, ACCENT);
+    tft->drawFastHLine(x + 6, TILE_Y + 1, tileW() - 12, ACCENT);
+    tft->drawFastHLine(x + 6, TILE_Y + 2, tileW() - 12, ACCENT);
   }
   drawLever(i);
   drawTileFooter(i);
@@ -901,23 +905,24 @@ void uiSetMuted(bool m) {
   if (screen != SCR_BOOT && !alarmUp) drawTop();
 }
 
-void uiSetPorts(const uint16_t *ports, int n, int rotating, uint16_t next) {
-  Breaker old[4];
+void uiSetPorts(const uint16_t *ports, int n, int rotating, const uint16_t *next) {
+  Breaker old[5];
   memcpy(old, breakers, sizeof(old));
   const int oldN = nBreakers;
-  nBreakers = min(n, 4);
+  nBreakers = min(n, 5);
   for (int i = 0; i < nBreakers; i++) {
     Breaker b = {};
     b.port = ports[i];
-    b.rotating = i == rotating;
+    b.rotating = rotating >= 0 && i >= rotating;
     for (int j = 0; j < oldN; j++)  // keep the state of ports that stay
       if (old[j].port == b.port) {
         b = old[j];
-        b.rotating = i == rotating;
+        b.rotating = rotating >= 0 && i >= rotating;
       }
     breakers[i] = b;
   }
-  nextPort = next;
+  for (int i = 0; i < nBreakers; i++)
+    nextPorts[i] = rotating >= 0 && i >= rotating ? next[i - rotating] : 0;
   if (screen == SCR_BREAKERS && !alarmUp) drawBreakers();
 }
 

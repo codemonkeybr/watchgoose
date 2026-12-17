@@ -124,6 +124,7 @@ static void tlsClose(void *conn) {
 static void startDecoys() {
   DecoyBoard board = {&decoyEnd, wifiJoin, wifiUp, localIp, rssi, freeHeap, resolve,
                       tlsOpen, tlsWrite, tlsRead, tlsClose};
+  board.clients = 6;  // the ESP32 has 16 sockets to the Wio's 8
   decoysBegin(board);
 }
 
@@ -273,6 +274,7 @@ void setup() {
   appEnd.connect(&decoyEnd);
   decoyEnd.connect(&appEnd);
   AppBoard board = {&appEnd, &usb, usbOpen, &tft, sdBegin, beep, reboot, startDecoys};
+  board.rotating = 2;
   appBegin(board);
 }
 

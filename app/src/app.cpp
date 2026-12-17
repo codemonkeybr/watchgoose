@@ -69,6 +69,7 @@ static void loadAlerts();
 static void restoreState();
 static void queueAlert(const AlertEvent &e);
 static void queueNotice();
+static int openRotating();
 
 static const int CAPTURE = 768;    // the radio never sends more per request
 static const int CHUNK = 300;      // reply bytes per $SEND row
@@ -219,7 +220,7 @@ static void restoreState() {
     strlcpy(news.at, doc["news"]["at"] | "", sizeof(news.at));
     uiTrapsUpdated(news.version, news.traps, news.delta, news.at);
   }
-  if (ok && nRotate && doc["rotate_index"].is<int>()) rotateIndex = ((doc["rotate_index"].as<int>() + 1) % nRotate + nRotate) % nRotate;
+  if (ok && nRotate && doc["rotate_index"].is<int>()) rotateIndex = ((doc["rotate_index"].as<int>() + openRotating()) % nRotate + nRotate) % nRotate;
   saveState();  // a restart loop still walks through the ports
 }
 static unsigned long lastRotate = 0;
@@ -268,7 +269,16 @@ static void sendCredentials() {
   sendRow(body);
 }
 
-static int rotatingPort() { return nRotate ? rotatePorts[rotateIndex % nRotate] : 0; }
+// The rotating ports open now are the board's `rotating` entries from rotateIndex on.
+static int openRotating() { return min(constrain(board.rotating, 1, 2), nRotate); }
+
+static int rotatingPort(int i) { return rotatePorts[(rotateIndex + i) % nRotate]; }
+
+static bool isRotating(int port) {
+  for (int i = 0; i < openRotating(); i++)
+    if (port == rotatingPort(i)) return true;
+  return false;
+}
 
 static void sendPorts() {
   lastRotatingHit = 0;  // a new port starts unheld
@@ -281,19 +291,20 @@ static void sendPorts() {
     strlcat(portText, p + 1, sizeof(portText));
     strlcat(portText, " ", sizeof(portText));
   }
-  if (nRotate) {
-    snprintf(p, sizeof(p), ",%d", rotatePorts[rotateIndex % nRotate]);
+  for (int i = 0; i < openRotating(); i++) {
+    snprintf(p, sizeof(p), ",%d", rotatingPort(i));
     strlcat(body, p, sizeof(body));
-    snprintf(p, sizeof(p), "[%d]", rotatePorts[rotateIndex % nRotate]);
+    snprintf(p, sizeof(p), "[%d]", rotatingPort(i));
     strlcat(portText, p, sizeof(portText));
   }
   sendRow(body);
-  uint16_t shown[4];
+  uint16_t shown[5], next[2] = {0, 0};
   int n = 0;
-  for (int i = 0; i < nFixed && n < 4; i++) shown[n++] = fixedPorts[i];
-  const int rotating = nRotate ? n : -1;
-  if (nRotate && n < 4) shown[n++] = rotatePorts[rotateIndex % nRotate];
-  uiSetPorts(shown, n, rotating, nRotate > 1 ? rotatePorts[(rotateIndex + 1) % nRotate] : 0);
+  for (int i = 0; i < nFixed && n < 5; i++) shown[n++] = fixedPorts[i];
+  const int k = openRotating(), rotating = k ? n : -1;
+  for (int i = 0; i < k && n < 5; i++) shown[n++] = rotatingPort(i);
+  for (int i = 0; i < k && nRotate > k; i++) next[i] = rotatingPort(k + i);
+  uiSetPorts(shown, n, rotating, next);
 }
 
 static void sendReply(int id, const char *reply, int len) {
@@ -383,7 +394,7 @@ static void handleRequest(int id, int port, const char *from, bool wait, const c
   const int len = hexDecode(hex, buf, CAPTURE);
   buf[len] = 0;
 
-  if (port == rotatingPort()) lastRotatingHit = millis();
+  if (isRotating(port)) lastRotatingHit = millis();
   Request r;
   parseRequest(buf, len, r);
   int hits[MAX_HITS];
@@ -921,7 +932,7 @@ static void handleRow(char *row) {
     return;  // a download is many rows: no redraw for each
   } else if (!strcmp(type, "BUSY") && n > 2) {
     dropped++;
-    if (atoi(fields[1]) == rotatingPort()) lastRotatingHit = millis();
+    if (isRotating(atoi(fields[1]))) lastRotatingHit = millis();
     JsonDocument ev(&eventPool);
     stamp(ev);
     ev["event"] = "dropped";
@@ -1098,7 +1109,7 @@ static bool uploadCommand(const char *cmd, char *arg) {
     board.usb->println("#OK");
   } else if (!strcmp(cmd, "rotate")) {  // !rotate [port]: change the rotating port now
     if (!joined || !nRotate) { board.usb->println("#ERR not on Wi-Fi"); return true; }
-    int next = (rotateIndex + 1) % nRotate;
+    int next = (rotateIndex + openRotating()) % nRotate;
     for (int i = 0; arg && i < nRotate; i++)
       if (rotatePorts[i] == atoi(arg)) next = i;
     rotateIndex = next;
@@ -1190,7 +1201,7 @@ void appLoop() {
   }
   if (joined && nRotate && rotateMs && millis() - lastRotate >= rotateMs && !held()) {
     lastRotate = millis();
-    rotateIndex = (rotateIndex + 1) % nRotate;
+    rotateIndex = (rotateIndex + openRotating()) % nRotate;
     saveState();
     sendPorts();
     JsonDocument ev(&eventPool);

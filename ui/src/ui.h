@@ -68,8 +68,9 @@ void uiSetName(const char *name);
 void uiSetNetwork(bool joined, const char *ip);
 void uiSetClock(const char *hhmm);  // "" while unknown
 void uiSetMuted(bool muted);
-// ports[0..n) are listening; rotating = index of the rotating one (-1 none).
-void uiSetPorts(const uint16_t *ports, int n, int rotating, uint16_t nextPort);
+// ports[0..n) are listening (n <= 5); those from index `rotating` on rotate (-1 none),
+// and next[i] is what follows the i-th of them (0: it does not change).
+void uiSetPorts(const uint16_t *ports, int n, int rotating, const uint16_t *next);
 void uiSetRotation(long secondsLeft, long periodS, bool held);
 void uiSetSystem(const UiSystem &s);
 

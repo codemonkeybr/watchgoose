@@ -27,7 +27,8 @@ every attempt to its SD card.
   step, and records that too.
 - Logs each event as one JSON line: time, source, port, traps hit, request, user
   agent, captured credentials.
-- Rotates which ports are open, and keeps a port open while it is being attacked.
+- Rotates which ports are open (one at a time on the Wio, two on the CYD), and keeps a
+  port open while it is being attacked.
 - Shows each decoy port as a circuit breaker that trips when attacked, a full-screen
   alarm with the goose honking, the history of captures, stats and system status.
 - Traps are data on the SD card, not firmware; new ones arrive online, signed.

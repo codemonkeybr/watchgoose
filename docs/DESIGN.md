@@ -103,13 +103,17 @@ procedure). Logic lives on the SAMD51, which is a normal upload.
 
 - The Arduino `WiFiServer::available()` blocks in `accept()` until a client comes, so
   it can serve only one port. `radio/net.c` uses lwIP sockets with `select()` instead.
-- Measured: **5 listening ports at most** (13 requested, the first five opened).
+- Measured on the Wio: **5 listening ports at most** (13 requested, the first five opened).
   lwIP allows 8 sockets in total, listeners and connections together, so 4 listeners
   leave 3 client slots and one for NTP.
 - Clients are served concurrently with short timeouts; when all slots are busy a new
   connection is closed at once and logged as `dropped`. Six simultaneous clients on
   one port: 3 served, 1 dropped (logged), 2 refused by the stack itself (never
   reach the firmware, so not logged).
+- The CYD's ESP32 has 16 sockets: it keeps the 3 fixed ports and **two** rotating ones
+  open and serves 6 clients (`AppBoard.rotating`, `DecoyBoard.clients`). Measured with
+  900-byte requests, six at once, during HTTPS checks: 60 of 60 logged. Its limit is
+  RAM: 8 KB more of link buffers was enough to make TLS connections fail.
 
 ## Screens (ui/)
 
@@ -265,8 +269,8 @@ software canary for Linux and Raspberry Pi:
 - **OpenCanary-compatible SD log**: alerts already speak OpenCanary's format; the SD
   log could too (`"log_format": "opencanary"`).
 - **Custom CA** for alert collectors with a private certificate (a PEM on the card).
-- **More protocols** where the port budget allows (Redis, SMB negotiation, SNMP),
-  and the CYD, with more sockets, can listen on more ports at once.
+- **More protocols** where the port budget allows (Redis, SMB negotiation; SNMP,
+  if UDP is worth it).
 
 ## Security of the device itself
 

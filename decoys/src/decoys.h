@@ -28,6 +28,9 @@ struct DecoyBoard {
   int (*tlsWrite)(void *conn, const uint8_t *buf, int len);
   int (*tlsRead)(void *conn, uint8_t *buf, int size);
   void (*tlsClose)(void *conn);
+
+  // Clients served at once: 0 = 3, what the Wio's 8 sockets leave; at most 6.
+  int clients;
 };
 
 void decoysBegin(const DecoyBoard &board);
