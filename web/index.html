@@ -3,16 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>watchgoose: setup</title>
+<title>watchgoose: a goose for your network</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
 <header>
   <h1>watchgoose</h1>
-  <p class="lede">A LAN honeypot for two small boards. This page has what you need to set one up.</p>
+  <p class="lede">A goose for your network: a small, cheap device that sits on your LAN
+  pretending to be a vulnerable server, router or camera, and honks when someone tries to
+  break into it.</p>
   <p class="meta" id="build">Firmware: <span id="version">loading…</span> · <a href="changelog.html">Trap changelog</a></p>
 </header>
+
+<section id="about">
+  <h2>What it does</h2>
+  <p>Nothing on your network has a reason to talk to the goose, so whoever does is scanning
+  or attacking. It opens ports that attackers look for (web, Telnet, SSH, router services),
+  answers like the real thing would, and records each attempt on its SD card. No real
+  service runs behind them: nothing an attacker sends is executed.</p>
+  <p>It only listens and answers. It does not scan your network, block attacks or patch
+  anything: it tells you that someone is trying, on its screen, with its buzzer and, if you
+  set it up, on your phone.</p>
+
+  <h3>How it recognises attacks</h3>
+  <ol>
+    <li><b>Known exploited flaws only.</b> The list comes from CISA's
+      <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog">Known Exploited
+      Vulnerabilities</a> catalog: CVEs that attackers really use.</li>
+    <li><b>Each one becomes a trap.</b> For those with a public
+      <a href="https://github.com/projectdiscovery/nuclei-templates">Nuclei template</a>, we
+      keep the telltale pieces of the attack request, such as a path or a piece of its body,
+      and a fake answer. A few more are written by hand for whole families of attacks (Log4Shell,
+      path traversal, router botnets).</li>
+    <li><b>The goose compares.</b> Each request it receives is checked against the traps. A
+      match names the CVE, trips that port's breaker and raises the alarm. Anything else is
+      still logged.</li>
+    <li><b>New traps arrive by themselves.</b> Once a day the device looks for a new set and
+      installs it only if it carries the maintainer's signature. The
+      <a href="changelog.html">trap changelog</a> lists what it knows and since when.</li>
+  </ol>
+  <p class="hint">A trap is a clue, not proof: not every flaw has one, and a matching request
+  means someone tried that attack, not that anything of yours is vulnerable to it.</p>
+</section>
 
 <section id="choose">
   <h2>Which board do you have?</h2>
