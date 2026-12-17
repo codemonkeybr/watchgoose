@@ -56,10 +56,10 @@ HTTPS with the server's certificate checked.
 
 ## Setting up a Wio Terminal
 
-The easy way: the setup page at **https://codemonkeybr.github.io/watchgoose/** builds
-the SD card (Wi-Fi, time zone, alerts) and flashes the main chip from Chrome or Edge
-through Web Serial, with the firmware of the latest release. The Wi-Fi chip is
-flashed once with Seeed's Python tool; the page shows the commands.
+The easy way: the setup page at **https://codemonkeybr.github.io/watchgoose/** has a
+template of the SD card to download and edit (Wi-Fi, time zone, alerts), and flashes the
+main chip from Chrome or Edge through Web Serial, with the firmware of the latest release.
+The Wi-Fi chip is flashed once with Seeed's Python tool; the page shows the commands.
 
 From source, on Linux:
 
@@ -89,7 +89,7 @@ point `update_url` in `config/honeypot.json` at your fork, and sign what you pub
 ## Setting up a Cheap Yellow Display
 
 One ESP32 does everything, so there is one file to flash. Prepare the SD card as above
-(the setup page does it), then flash `watchgoose-cyd.bin` from the latest release:
+(the setup page has a template), then flash `watchgoose-cyd.bin` from the latest release:
 
 ```bash
 pip install esptool
@@ -114,7 +114,7 @@ app/         the honeypot itself: config, traps, answers, log, alerts, updates
 decoys/      the decoy servers: ports, clients, HTTP(S) downloads
 sdcard/      SD card contents: config examples, traps
 tools/       trap generator and signing, USB upload, toolchain setup
-web/         the setup page: SD card generator and Web Serial flasher
+web/         the setup page: instructions and Web Serial flasher
 ui/          the screens (shared by every 320x240 board)
 tests/       trap matcher, update, alert and flasher tests and fuzzing, on a PC
 docs/        design notes

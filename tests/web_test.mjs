@@ -1,7 +1,6 @@
-// Tests web/samba.js against a simulated Wio Terminal bootloader, and web/zip.js.
+// Tests web/samba.js against a simulated Wio Terminal bootloader.
 //   node tests/web_test.mjs
 import { SamBA, crc16, APP_BASE } from "../web/samba.js";
-import { makeZip, crc32 } from "../web/zip.js";
 
 let failed = 0;
 function check(name, ok) { if (!ok) { failed++; console.log("FAIL", name); } }
@@ -110,16 +109,6 @@ check("crc32 check value", crc32(new TextEncoder().encode("123456789")) === 0xCB
   let error = "";
   try { await new SamBA(boot, { timeoutMs: 500 }).connect(); } catch (e) { error = e.message; }
   check("refuses another chip", error.includes("not a Cortex-M4"));
-}
-
-// ZIP: stored entries with the right sizes and CRCs.
-{
-  const data = new TextEncoder().encode('{"ssid":"x"}\n');
-  const zip = new Uint8Array(await makeZip([{ name: "config/wifi.json", data }]).arrayBuffer());
-  const dv = new DataView(zip.buffer);
-  check("zip local header", dv.getUint32(0, true) === 0x04034B50);
-  check("zip crc", dv.getUint32(14, true) === crc32(data));
-  check("zip end record", dv.getUint32(zip.length - 22, true) === 0x06054B50);
 }
 
 console.log(`web: ${failed} failed`);

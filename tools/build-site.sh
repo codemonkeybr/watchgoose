@@ -15,6 +15,7 @@ cyd="$repo/boards/cyd/dist/watchgoose-cyd.bin"
 
 rm -rf "$out"
 mkdir -p "$out/firmware" "$out/sdcard/cves"
+"$repo/tools/make-sdcard.sh" "$out/watchgoose-sdcard.zip"
 cp "$repo"/web/*.html "$repo"/web/*.js "$repo"/web/*.css "$out/"
 cp "$dist/watchgoose-wio-main.bin" "$cyd" "$out/firmware/"
 cat "$dist/SHA256SUMS" "$repo/boards/cyd/dist/SHA256SUMS" > "$out/firmware/SHA256SUMS"

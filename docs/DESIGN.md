@@ -19,10 +19,10 @@ core/          board-independent logic (Arduino library, added with --library):
 boards/wio/    Wio Terminal: main/ (SAMD51), radio/ (RTL8720DN), build.sh (into dist/),
                flash.sh (build + flash), patch-realtek-core.sh
 sdcard/        what goes on the SD card
-tools/         gen_traps.py (trap generator), sign_traps.py, sdpush.py (upload over
+tools/         gen_traps.py (trap generator), sign_traps.py, make-sdcard.sh (the card template), sdpush.py (upload over
                USB), screenshot.py, make_ca_roots.sh, setup-toolchain.sh (pinned
                toolchain, also used by CI), build-site.sh (setup page + firmware)
-web/           setup page: SD card config generator, Web Serial flasher (samba.js)
+web/           setup page: SD card instructions, Web Serial flasher (samba.js)
 .github/       CI: tests, fuzzing and firmware build on every push; a v* tag
                publishes a release with the firmware and the SD card files, and
                the setup page on GitHub Pages

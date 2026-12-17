@@ -51,7 +51,7 @@ jobs:
           cp ../../cyd/dist/watchgoose-cyd.bin .
           cat ../../cyd/dist/SHA256SUMS >> SHA256SUMS
           zip -qr ../watchgoose-wio-radio.zip radio
-          (cd ../../../sdcard && zip -qr ../boards/wio/watchgoose-sdcard.zip config/*.example.json config/honeypot.json cves/bundle.jsonl cves/manifest.json cves/update.json cves/update.sig)
+          ../../../tools/make-sdcard.sh ../watchgoose-sdcard.zip
           gh release create "$GITHUB_REF_NAME" --generate-notes \
             watchgoose-wio-main.bin watchgoose-cyd.bin SHA256SUMS ../watchgoose-wio-radio.zip ../watchgoose-sdcard.zip
 
