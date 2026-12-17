@@ -44,3 +44,10 @@ td:first-child, td:nth-child(2) { white-space: nowrap; }
 .sev-critical { color: var(--warn); }
 .sev-high { color: var(--accent); }
 .sev-medium, .sev-low, .sev-info, .sev-unknown { color: var(--muted); }
+.boards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.boards button { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 14px 16px; }
+.boards button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+[data-board] { display: none; }
+body[data-target] [data-board="any"],
+body[data-target="wio"] [data-board="wio"],
+body[data-target="cyd"] [data-board="cyd"] { display: revert; }

@@ -1,8 +1,23 @@
-// watchgoose setup page: the Web Serial flasher for the Wio Terminal.
+// watchgoose setup page: the board choice, and the Web Serial flasher for the Wio Terminal.
 import { SamBA } from "./samba.js";
 
 const $ = (id) => document.getElementById(id);
 const WIO_VID = 0x2886, APP_PID = 0x802d, BOOT_PID = 0x002d;
+
+// ---- board ------------------------------------------------------------------------
+// Nothing is chosen at first; #wio or #cyd in the address chooses. The stylesheet shows
+// the parts marked data-board for the chosen one.
+function choose(board) {
+  if (board !== "wio" && board !== "cyd") return;
+  document.body.dataset.target = board;
+  for (const b of document.querySelectorAll("[data-choose]"))
+    b.setAttribute("aria-pressed", String(b.dataset.choose === board));
+  history.replaceState(null, "", "#" + board);
+}
+for (const b of document.querySelectorAll("[data-choose]"))
+  b.addEventListener("click", () => choose(b.dataset.choose));
+addEventListener("hashchange", () => choose(location.hash.slice(1)));
+choose(location.hash.slice(1));
 
 // ---- firmware ---------------------------------------------------------------------
 let firmware = null;   // {name, data}

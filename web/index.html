@@ -10,32 +10,41 @@
 <main>
 <header>
   <h1>watchgoose</h1>
-  <p class="lede">A LAN honeypot for the Seeed Wio Terminal and the Cheap Yellow Display. This
-  page has the SD card template and flashes a Wio Terminal from your browser; a
-  <a href="#cyd">Cheap Yellow Display</a> is flashed from a terminal.</p>
+  <p class="lede">A LAN honeypot for two small boards. This page has what you need to set one up.</p>
   <p class="meta" id="build">Firmware: <span id="version">loading…</span> · <a href="changelog.html">Trap changelog</a></p>
 </header>
 
-<section>
+<section id="choose">
+  <h2>Which board do you have?</h2>
+  <div class="boards" role="group" aria-label="Board">
+    <button type="button" data-choose="wio" aria-pressed="false"><b>Wio Terminal</b>
+      <small>Seeed Studio, 3 buttons and a joystick</small></button>
+    <button type="button" data-choose="cyd" aria-pressed="false"><b>Cheap Yellow Display</b>
+      <small>ESP32-2432S028R, touch screen</small></button>
+  </div>
+</section>
+
+<section data-board="any">
   <h2>What you need</h2>
   <ul>
-    <li>A Seeed Wio Terminal, or a Cheap Yellow Display (ESP32-2432S028R), and a USB cable
-      that carries data.</li>
+    <li data-board="wio">A Seeed Wio Terminal and a USB-C cable that carries data.</li>
+    <li data-board="cyd">A Cheap Yellow Display (ESP32-2432S028R) and a USB cable that carries data.</li>
     <li>A microSD card (up to 16 GB, FAT32).</li>
-    <li>For a Wio: Chrome or Edge on a desktop computer, for step 3 (Web Serial).</li>
+    <li data-board="wio">Chrome or Edge on a desktop computer, for step 3 (Web Serial).</li>
+    <li data-board="cyd">A computer with Python 3, to flash the board.</li>
   </ul>
 </section>
 
-<section id="card">
+<section id="card" data-board="any">
   <h2><span class="step">1</span> SD card</h2>
   <p>Download the template, extract it to the root of a FAT32 card (it has
   <code>config</code> and <code>cves</code> folders) and edit the files in <code>config</code>
-  with any text editor. The same card works on both boards.</p>
+  with any text editor.</p>
   <p><a class="button primary" href="watchgoose-sdcard.zip" download>Download the SD card template (.zip)</a></p>
 
   <h3>config/wifi.json <small>(required)</small></h3>
-  <p>Put in your network's name and password (WPA2; the Cheap Yellow Display joins 2.4 GHz
-  only):</p>
+  <p>Put in your network's name and password (WPA2<span data-board="wio">, 2.4 or 5 GHz</span><span data-board="cyd">,
+  2.4 GHz only</span>):</p>
 <pre>{"ssid":"YourNetwork","password":"change-me"}</pre>
 
   <h3>config/honeypot.json <small>(works as it is)</small></h3>
@@ -61,12 +70,12 @@
     <table>
       <tr><td><code>name</code></td><td>Shown on screen, up to 23 characters</td></tr>
       <tr><td><code>fixed</code></td><td>Up to 3 ports that are always open</td></tr>
-      <tr><td><code>rotate</code></td><td>Up to 12 ports that take turns (one at a time on a Wio, two on a CYD)</td></tr>
+      <tr><td><code>rotate</code></td><td>Up to 12 ports that take turns (<span data-board="wio">one at a time</span><span data-board="cyd">two at a time</span>)</td></tr>
       <tr><td><code>rotate_minutes</code></td><td>How long each one stays open</td></tr>
       <tr><td><code>hold_minutes</code></td><td>Keep a port open this long after an attack (10)</td></tr>
       <tr><td><code>screen_sleep_minutes</code></td><td>Turn the screen off after this long (0 = never)</td></tr>
-      <tr><td><code>rotate_180</code></td><td>CYD only: <code>true</code> turns the screen upside down</td></tr>
-      <tr><td><code>touch</code></td><td>CYD only, if taps land in the wrong place:
+      <tr data-board="cyd"><td><code>rotate_180</code></td><td><code>true</code> turns the screen upside down</td></tr>
+      <tr data-board="cyd"><td><code>touch</code></td><td>If taps land in the wrong place:
         <code>{"swap_xy": true, "flip_x": true, "flip_y": true}</code></td></tr>
     </table>
   </details>
@@ -80,7 +89,7 @@
   <p class="warn">The card holds your Wi-Fi password and tokens: do not share it.</p>
 </section>
 
-<section id="radio">
+<section id="radio" data-board="wio">
   <h2><span class="step">2</span> Wi-Fi chip <small>(once)</small></h2>
   <p>The Wio's Wi-Fi chip (RTL8720DN) gets its own firmware. This needs Python 3 and
   Seeed's flash tool; it is only needed again when the radio firmware changes.</p>
@@ -99,7 +108,7 @@ venv/bin/python ambd_flash_tool.py flash -d /path/to/radio</pre>
   </ol>
 </section>
 
-<section id="flash">
+<section id="flash" data-board="wio">
   <h2><span class="step">3</span> Main chip</h2>
   <p>Put the SD card in, connect the Wio by USB and press the button. Pick the
   <b>Wio Terminal</b> in the browser's list. It restarts in its bootloader; the first
@@ -121,9 +130,9 @@ venv/bin/python ambd_flash_tool.py flash -d /path/to/radio</pre>
   </details>
 </section>
 
-<section id="cyd">
-  <h2>Cheap Yellow Display <small>(instead of steps 2 and 3)</small></h2>
-  <p>For the ESP32-2432S028R: one chip, one file. The SD card of step 1 is the same.</p>
+<section id="cyd-flash" data-board="cyd">
+  <h2><span class="step">2</span> Flash the board</h2>
+  <p>One chip, one file.</p>
   <ol>
     <li>Download <a href="firmware/watchgoose-cyd.bin">watchgoose-cyd.bin</a>.</li>
     <li>Connect the board by USB, then in a terminal (Python 3):
@@ -136,7 +145,7 @@ venv/bin/esptool write-flash 0 watchgoose-cyd.bin</pre></li>
   the board knew, Wi-Fi passwords included.</p>
 </section>
 
-<section id="trouble">
+<section data-board="wio">
   <h2>If something goes wrong</h2>
   <ul>
     <li><b>The port does not show up or the flash stops halfway:</b> slide the power switch
@@ -150,6 +159,20 @@ venv/bin/esptool write-flash 0 watchgoose-cyd.bin</pre></li>
 sudo udevadm control --reload-rules</pre></li>
     <li><b>The screen says no SD card or no Wi-Fi:</b> check that the card has
       <code>/config/wifi.json</code> at its root and that the network name is right.</li>
+  </ul>
+</section>
+
+<section data-board="cyd">
+  <h2>If something goes wrong</h2>
+  <ul>
+    <li><b>esptool finds no port:</b> try another USB cable (many only carry power). On
+      Windows the board's CH340 chip may need its driver.</li>
+    <li><b>"Failed to connect":</b> hold the <code>BOOT</code> button while esptool starts.</li>
+    <li><b>Linux:</b> add yourself to the <code>dialout</code> group (log out and in again).</li>
+    <li><b>Taps land in the wrong place or the screen is upside down:</b> see <code>touch</code>
+      and <code>rotate_180</code> under step 1.</li>
+    <li><b>The screen says no SD card or no Wi-Fi:</b> push the card all the way in, check that
+      it has <code>/config/wifi.json</code> at its root, and use a 2.4 GHz network.</li>
   </ul>
 </section>
 
