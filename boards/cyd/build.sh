@@ -31,4 +31,5 @@ mkdir -p "$root/dist"
   --build-property "compiler.cpp.extra_flags=$flags" --build-property "compiler.c.extra_flags=$flags" \
   --build-path "$root/.build/$sketch" "$root/$sketch"
 cp "$root/.build/$sketch/$sketch.ino.merged.bin" "$root/dist/watchgoose-cyd.bin"
+(cd "$root/dist" && sha256sum ./watchgoose-cyd.bin > SHA256SUMS)
 ls -l "$root/dist/watchgoose-cyd.bin"

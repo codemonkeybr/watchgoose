@@ -52,7 +52,7 @@ HTTPS with the server's certificate checked.
 | Board | Status |
 |---|---|
 | Seeed Wio Terminal (SAMD51 + RTL8720DN) | working |
-| Cheap Yellow Display, ESP32-2432S028R | working, built from source (`boards/cyd/build.sh`); no release firmware yet |
+| Cheap Yellow Display, ESP32-2432S028R | working |
 
 ## Setting up a Wio Terminal
 
@@ -86,11 +86,32 @@ removing the card: `python3 tools/sdpush.py sdcard/cves/bundle.jsonl:/cves/bundl
 If you fork watchgoose, create your own key (`python3 tools/sign_traps.py --init`),
 point `update_url` in `config/honeypot.json` at your fork, and sign what you publish.
 
+## Setting up a Cheap Yellow Display
+
+One ESP32 does everything, so there is one file to flash. Prepare the SD card as above
+(the setup page does it), then flash `watchgoose-cyd.bin` from the latest release:
+
+```bash
+pip install esptool
+esptool write-flash 0 watchgoose-cyd.bin
+```
+
+This replaces everything on the board; `esptool read-flash 0 0x400000 backup.bin` saves
+it first. From source: `tools/setup-toolchain.sh`, then `boards/cyd/build.sh`.
+
+Touch: swipe left or right to change screens, tap a row to open an event, tap the top
+bar to mute, hold 1 s to reset the breakers, 3 s to turn the screen off. If your panel's
+touch is mounted differently, or you want the screen upside down, see the "Cheap Yellow
+Display only" section of the setup page (`touch` and `rotate_180` in `honeypot.json`).
+
 ## Repository
 
 ```
 core/        board-independent logic
 boards/wio/  Wio Terminal firmware (two chips), build and flash scripts
+boards/cyd/  Cheap Yellow Display firmware and build script
+app/         the honeypot itself: config, traps, answers, log, alerts, updates
+decoys/      the decoy servers: ports, clients, HTTP(S) downloads
 sdcard/      SD card contents: config examples, traps
 tools/       trap generator and signing, USB upload, toolchain setup
 web/         the setup page: SD card generator and Web Serial flasher

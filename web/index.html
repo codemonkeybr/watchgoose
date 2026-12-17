@@ -3,24 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>watchgoose: set up a Wio Terminal</title>
+<title>watchgoose: setup</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
 <header>
   <h1>watchgoose</h1>
-  <p class="lede">A LAN honeypot for the Seeed Wio Terminal. This page prepares the SD card
-  and flashes the firmware from your browser. Nothing you type here leaves this page.</p>
+  <p class="lede">A LAN honeypot for the Seeed Wio Terminal and the Cheap Yellow Display. This
+  page prepares the SD card and flashes a Wio Terminal from your browser; a
+  <a href="#cyd">Cheap Yellow Display</a> is flashed from a terminal. Nothing you type here
+  leaves this page.</p>
   <p class="meta" id="build">Firmware: <span id="version">loading…</span> · <a href="changelog.html">Trap changelog</a></p>
 </header>
 
 <section>
   <h2>What you need</h2>
   <ul>
-    <li>A Seeed Wio Terminal and a USB-C cable that carries data.</li>
+    <li>A Seeed Wio Terminal, or a Cheap Yellow Display (ESP32-2432S028R), and a USB cable
+      that carries data.</li>
     <li>A microSD card (up to 16 GB, FAT32).</li>
-    <li>Chrome or Edge on a desktop computer, for step 3 (Web Serial).</li>
+    <li>For a Wio: Chrome or Edge on a desktop computer, for step 3 (Web Serial).</li>
   </ul>
 </section>
 
@@ -132,6 +135,21 @@ venv/bin/python ambd_flash_tool.py flash -d /path/to/radio</pre>
     <code>boards/wio/build.sh</code>.</p>
     <input type="file" id="binFile" accept=".bin">
   </details>
+</section>
+
+<section id="cyd">
+  <h2>Cheap Yellow Display <small>(instead of steps 2 and 3)</small></h2>
+  <p>For the ESP32-2432S028R: one chip, one file. The SD card of step 1 is the same.</p>
+  <ol>
+    <li>Download <a href="firmware/watchgoose-cyd.bin">watchgoose-cyd.bin</a>.</li>
+    <li>Connect the board by USB, then in a terminal (Python 3):
+<pre>python3 -m venv venv
+venv/bin/pip install esptool                         # Windows: venv\Scripts\pip
+venv/bin/esptool write-flash 0 watchgoose-cyd.bin</pre></li>
+  </ol>
+  <p class="warn">This replaces everything on the board. To be able to go back, save it first:
+  <code>venv/bin/esptool read-flash 0 0x400000 backup.bin</code>. The backup holds whatever
+  the board knew, Wi-Fi passwords included.</p>
 </section>
 
 <section id="trouble">
