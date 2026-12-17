@@ -16,6 +16,7 @@ page (web/changelog.html) lists traps by it. A trap without one, including a new
 hand-written one, gets today's date.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import pathlib
@@ -144,9 +145,13 @@ def slug(*words):
 def convert(path, kev):
     t = yaml.safe_load(path.read_text())
     info = t.get("info", {})
-    if "flow" in t or "javascript" in t:
-        return None, "multi-step flow"
     blocks = t.get("http") or []
+    if not blocks:
+        return None, "no HTTP request in the template"
+    if "flow" in t or "javascript" in t:
+        # Several steps: the first ones only check what the target is (often GET /),
+        # which would raise false alarms. The attack is the last one.
+        blocks = blocks[-1:]
     alternatives, response = [], None
     planted = [str(v) for v in (t.get("variables") or {}).values()] + [t["id"]]
     own = lambda w: any(w in v or w[::-1] in v or v in w for v in planted) or "poc" in w.lower()
@@ -179,19 +184,28 @@ def convert(path, kev):
     return trap, None
 
 
-def drop_shared(made, skipped):
+def drop_shared(made, skipped, multi):
     """Remove alternatives that only use text other products send too.
 
     A request for /index.php says nothing about which CVE is being tried; labelling
     it as one would be a false alarm with the wrong name.
+
+    Multi-step templates (`multi`) are read less faithfully, so they never take a
+    pattern away from a single-step one: those are judged among themselves.
     """
-    personas = {}
-    for t in made.values():
-        for alt in t["match"]:
-            for c in alt["all"]:
-                personas.setdefault(c["contains"], set()).add(t["persona"])
+    def senders(traps):
+        found = {}
+        for t in traps:
+            for alt in t["match"]:
+                for c in alt["all"]:
+                    found.setdefault(c["contains"], set()).add(t["persona"])
+        return found
+
+    everyone = senders(made.values())
+    single = senders([t for cve, t in made.items() if cve not in multi])
     for cve in list(made):
         t = made[cve]
+        personas = everyone if cve in multi else single
         t["match"] = [a for a in t["match"]
                       if any(len(personas[c["contains"]]) == 1 for c in a["all"])]
         if not t["match"]:
@@ -200,6 +214,23 @@ def drop_shared(made, skipped):
             continue
         strong = all(sum(len(c["contains"]) for c in a["all"]) >= STRONG for a in t["match"])
         t["confidence"] = "high" if strong else "low"
+
+
+def recent_gaps(kev, made, skipped, manual, days=30):
+    """Exploited CVEs added to KEV lately that no trap covers, and why.
+
+    The window ends at the newest KEV entry, not today: same sources, same report.
+    """
+    end = max(datetime.date.fromisoformat(v["dateAdded"]) for v in kev.values())
+    start = (end - datetime.timedelta(days=days)).isoformat()
+    rows = []
+    for v in sorted(kev.values(), key=lambda v: (v["dateAdded"], v["cveID"]), reverse=True):
+        cve = v["cveID"]
+        if v["dateAdded"] < start or cve in made or cve in manual:
+            continue
+        why = skipped.get(cve, "no public HTTP template yet")
+        rows.append(f"- {v['dateAdded']} {cve} {v['vendorProject']} {v['product']}: {why}")
+    return ["", f"## Added to KEV in the last {days} days, without a trap", ""] + (rows or ["- none"])
 
 
 def publish_update(bundle):
@@ -245,11 +276,13 @@ def main():
                             capture_output=True, text=True, check=True).stdout.strip()
 
     TRAPS.mkdir(parents=True, exist_ok=True)
-    made, skipped = {}, {}
+    made, skipped, multi = {}, {}, set()
     for path in sorted((repo / "http" / "cves").rglob("*.yaml")):
         if path.stem not in kev:
             continue
         try:
+            if re.search(r"^(flow|javascript):", path.read_text(), re.M):
+                multi.add(path.stem)
             trap, why = convert(path, kev)
         except Exception as e:  # one odd template must not stop the run
             trap, why = None, f"unreadable ({type(e).__name__})"
@@ -258,10 +291,10 @@ def main():
         else:
             skipped[path.stem] = why
 
-    drop_shared(made, skipped)
+    drop_shared(made, skipped, multi)
 
     today = time.strftime("%Y-%m-%d", time.gmtime())
-    files = {}
+    files, manual = {}, set()
     for old in TRAPS.glob("*.json"):
         if old.name in ("manifest.json", "update.json"):  # not traps
             continue
@@ -271,6 +304,7 @@ def main():
                 write_json(old, data | {"added": today})
             files[old.name] = hashlib.sha256(old.read_bytes()).hexdigest()
             made.pop(old.stem, None)  # a hand-written trap wins over a generated one
+            manual.add(old.stem)
         elif old.stem not in made:
             old.unlink()  # no longer generated
         elif "added" in data:
@@ -312,6 +346,7 @@ def main():
         f"- match strings, approx. RAM if all loaded: {index_bytes} bytes",
         "", "## Skipped", "",
     ] + [f"- {n} x {why}" for why, n in sorted(reasons.items(), key=lambda x: -x[1])]
+    lines += recent_gaps(kev, made, skipped, manual)
     lines += ["", "## Newest traps", ""]
     for t in sorted(made.values(), key=lambda t: t["kev"]["added"], reverse=True)[:15]:
         lines.append(f"- {t['kev']['added']} {t['id']} ({t['confidence']}) {t['title']}")

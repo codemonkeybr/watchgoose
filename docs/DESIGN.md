@@ -189,10 +189,22 @@ A request can fire several traps; all are logged. Specific (`CVE-*`) before fami
 
 ## Memory
 
-All match strings take about 44 KB of the SAMD51's 192 KB, so every trap is loaded:
-detection is always complete. Titles and replies stay on the SD card and are read by
+About 500 traps take some 53 KB of the SAMD51's 192 KB, so every trap is loaded:
+detection is always complete. The CYD has less to spare (TLS needs it), so there the match
+strings and trap ids are moved to a flash partition after loading. **The bundle's size is
+a limit on the CYD**: when it grows, check that alerts still go out ("0 failed" on the
+system screen). Titles and replies stay on the SD card and are read by
 offset into the bundle when a trap fires. Rotation changes which ports are open and
 the persona they show, not what is detected.
+
+## What becomes a trap
+
+Every KEV entry with a Nuclei HTTP template that has something fixed to match. From a
+multi-step template only the last request is used (the earlier ones check what the
+target is, often with `GET /`), and it never takes a pattern away from a single-step
+template. `docs/traps-report.md` lists what was added to KEV in the last 30 days and has
+no trap, with the reason; `.github/workflows/watch-cves.yml` puts that list in an issue
+every day.
 
 ## Updating traps
 

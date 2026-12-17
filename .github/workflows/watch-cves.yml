@@ -1,0 +1,45 @@
+name: watch CVEs
+
+# Once a day: are there newly exploited CVEs, and do we have traps for them? The answer
+# goes in one issue, with a new comment when it changes. Nothing is committed or
+# published here: that takes the maintainer's signature.
+on:
+  schedule:
+    - cron: "17 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: "CVE watch: newly exploited CVEs"
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml
+      - name: Regenerate from today's sources
+        run: python3 -I tools/gen_traps.py --fetch
+      - name: Report
+        run: |
+          new=$(git ls-files --others --exclude-standard sdcard/cves | sed -n 's|.*/\(CVE-.*\)\.json|\1|p' | paste -sd ' ')
+          {
+            echo "**Traps ready to publish** (regenerate and sign): ${new:-none}"
+            sed -n '/^## Added to KEV/,/^## Newest/p' docs/traps-report.md | sed '$d'
+          } > body.md
+          cat body.md >> "$GITHUB_STEP_SUMMARY"
+          issue=$(gh issue list --state all --search "in:title \"$TITLE\"" --json number -q '.[0].number')
+          if [ -z "$issue" ]; then
+            gh issue create --title "$TITLE" --body-file body.md
+            exit 0
+          fi
+          gh issue view "$issue" --json body -q .body | tr -d '\r' > old.md
+          if ! diff -q <(sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' old.md) <(sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' body.md); then
+            gh issue reopen "$issue" || true
+            gh issue edit "$issue" --body-file body.md
+            gh issue comment "$issue" --body-file body.md
+          fi
