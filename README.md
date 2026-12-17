@@ -51,7 +51,7 @@ HTTPS with the server's certificate checked.
 | Board | Status |
 |---|---|
 | Seeed Wio Terminal (SAMD51 + RTL8720DN) | working |
-| Cheap Yellow Display, ESP32-2432S028R | planned |
+| Cheap Yellow Display, ESP32-2432S028R | working, built from source (`boards/cyd/build.sh`); no release firmware yet |
 
 ## Setting up a Wio Terminal
 
