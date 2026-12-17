@@ -48,7 +48,9 @@ def fetch():
     subprocess.run(["curl", "-sSf", "-m", "60", "-o", str(CACHE / "kev.json"), KEV_URL], check=True)
     repo = CACHE / "nuclei-templates"
     if repo.exists():
-        subprocess.run(["git", "-C", str(repo), "pull", "-q", "--depth", "1"], check=True)
+        # A shallow clone has no history to merge: take the newest commit as it is.
+        subprocess.run(["git", "-C", str(repo), "fetch", "-q", "--depth", "1", "origin", "HEAD"], check=True)
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
     else:
         subprocess.run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse",
                         NUCLEI_URL, str(repo)], check=True)
