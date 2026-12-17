@@ -23,7 +23,8 @@ tft=(-DUSER_SETUP_LOADED=1 -DILI9341_2_DRIVER=1 -DTFT_WIDTH=240 -DTFT_HEIGHT=320
      -DLOAD_GLCD=1 -DLOAD_FONT2=1 -DLOAD_FONT4=1 -DLOAD_GFXFF=1 -DSMOOTH_FONT=1
      -DSPI_FREQUENCY=40000000 -DSPI_READ_FREQUENCY=16000000
      -DUI_HISTORY=24)  # RAM: see boards/cyd/main/main.ino, tlsOpen
-flags="${tft[*]}"
+version="${WG_VERSION:-$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)}"
+flags="${tft[*]} -DWG_VERSION=\"$version\""
 
 mkdir -p "$root/dist"
 "$cli" compile --fqbn "$fqbn" --library "$repo/core" --library "$repo/ui" --library "$repo/app" \

@@ -310,9 +310,20 @@ static void clearBody(uint16_t color = BG) { tft->fillRect(0, TOP + 1, W, H - TO
 
 // ---- boot -----------------------------------------------------------------------------
 
+// The build scripts set the version (the git tag); it is the ground the goose stands on.
+#ifndef WG_VERSION
+#define WG_VERSION "dev"
+#endif
+
+// The goose stands to the right of the checklist, its ground ending above the last line,
+// which gets the whole width: the decoys line lists up to five ports.
+static const int BOOT_GOOSE_X = W - 3 * GOOSE_W - 6, BOOT_GOOSE_Y = 82;
+
 static void drawBootLine(int i) {
-  const int x = 128, y = 78 + i * 24;
-  tft->fillRect(x, y - 2, W - x - 4, 22, BG);
+  const int x = 10, y = 78 + i * 24;
+  const int right = i < BOOT_STEPS - 1 ? BOOT_GOOSE_X - 4 : W - 4;
+  const int room = right - x - 84;  // for the detail
+  tft->fillRect(x, y - 2, right - x, 22, BG);
   const BootLine &b = boot[i];
   const uint16_t color = b.state == STEP_OK ? GREEN : b.state == STEP_FAIL ? RED : b.state == STEP_BUSY ? AMBER
                          : DIM;
@@ -331,10 +342,10 @@ static void drawBootLine(int i) {
   useFont(2);
   text(BOOT_LABELS[i], x + 22, y, b.state == STEP_WAIT ? DIM : TEXT);
   char s[40];
-  fit(b.detail, s, sizeof(s), W - x - 96);
+  fit(b.detail, s, sizeof(s), room);
   text(s, x + 84, y, color == DIM ? DIM : color);
   if (i == BOOT_TRAPS && bootDone >= 0 && bootTotal > 0 && b.state == STEP_BUSY) {
-    const int bw = W - x - 96;
+    const int bw = room;
     tft->drawRect(x + 84, y + 16, bw, 4, EDGE);
     tft->fillRect(x + 84, y + 16, bw * bootDone / bootTotal, 4, AMBER);
   }
@@ -346,7 +357,13 @@ static void drawBoot() {
   text("watchgoose", W / 2, 10, TEXT, TC_DATUM);
   useFont(2);
   text("a goose for your network", W / 2, 46, DIM, TC_DATUM);
-  drawGoose(8, 82, 3, false, BG);
+  drawGoose(BOOT_GOOSE_X, BOOT_GOOSE_Y, 3, false, BG);
+  const int ground = BOOT_GOOSE_Y + 3 * GOOSE_H + 1;
+  tft->drawFastHLine(BOOT_GOOSE_X, ground, 3 * GOOSE_W, EDGE);
+  useFont(1);
+  char v[24];
+  fit(WG_VERSION, v, sizeof(v), 3 * GOOSE_W);
+  text(v, BOOT_GOOSE_X + 3 * GOOSE_W / 2, ground + 4, DIM, TC_DATUM);
   for (int i = 0; i < BOOT_STEPS; i++) drawBootLine(i);
 }
 
@@ -766,6 +783,7 @@ static void drawSystem() {
     snprintf(s, sizeof(s), "%ld KB free", sys.radioHeap / 1024);
     row("radio", s);
   }
+  row("version", WG_VERSION);
 }
 
 // ---- alarm ----------------------------------------------------------------------------

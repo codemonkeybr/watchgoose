@@ -12,6 +12,8 @@ jobs:
       contents: write  # releases on v* tags
     env:
       TOOLCHAIN: ${{ github.workspace }}/../.toolchain
+      # Shown on the device. On a tag build it is the tag; elsewhere the build uses git.
+      WG_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6

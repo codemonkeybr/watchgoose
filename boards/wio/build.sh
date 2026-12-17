@@ -11,9 +11,10 @@ source "$(dirname "$0")/env.sh"
 # 128/256-byte serial buffers overflow on a full HTTP request; both cores allow 2 KB.
 # arduino-cli reuses a cached core built without these flags unless told not to
 # (--clean), so check the size of the buffers that actually got linked.
+version="${WG_VERSION:-$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)}"
 buffers=(--clean
          --build-property "compiler.c.extra_flags=-DSERIAL_BUFFER_SIZE=2048"
-         --build-property "compiler.cpp.extra_flags=-DSERIAL_BUFFER_SIZE=2048")
+         --build-property "compiler.cpp.extra_flags=-DSERIAL_BUFFER_SIZE=2048 -DWG_VERSION=\"$version\"")
 # The radio receives whole alerts (~2 KB rows) in one go: twice that.
 radio_buffers=(--clean
          --build-property "compiler.c.extra_flags=-DSERIAL_BUFFER_SIZE=4096"
