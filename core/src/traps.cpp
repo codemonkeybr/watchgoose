@@ -8,7 +8,7 @@ namespace {
 const int MAX_TRAPS = 700;
 const int MAX_ALTS = 1200;
 const int MAX_CONDS = 1800;
-const int ARENA = 48 * 1024;  // match strings; 391 traps use ~25 KB
+const int ARENA = 60 * 1024;  // match strings and ids; 500 traps use ~45 KB
 
 enum Where : uint8_t { IN_PATH, IN_HEADERS, IN_BODY, IN_ANY };
 const char *METHODS[] = {"", "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"};
@@ -25,7 +25,7 @@ struct Alt {
   uint8_t method;  // index into METHODS, 0 = any
 };
 struct Trap {
-  char id[20];
+  uint16_t id;     // offset into arena: with the match text, so it can leave the RAM
   uint16_t first;  // first alternative
   uint8_t count;
   uint8_t severity;
@@ -104,7 +104,7 @@ int store(const char *text) {
 
 bool known(const char *id) {
   for (int i = 0; i < nTraps; i++)
-    if (!strcmp(traps[i].id, id)) return true;
+    if (!strcmp(arena + traps[i].id, id)) return true;
   return false;
 }
 
@@ -116,7 +116,11 @@ bool add(JsonDocument &doc, uint32_t offset, bool inbox) {
   if (!ensure(traps, capTraps, nTraps + 1, MAX_TRAPS)) return false;
   const int altsBefore = nAlts, condsBefore = nConds, usedBefore = used;
   Trap &t = traps[nTraps];
-  strlcpy(t.id, id, sizeof(t.id));
+  char name[20];
+  strlcpy(name, id, sizeof(name));
+  const int at = store(name);
+  if (at < 0) return false;
+  t.id = at;
   t.first = nAlts;
   t.severity = parseSeverity(doc["severity"]);
   t.low = doc["confidence"] == "low";
@@ -187,7 +191,7 @@ bool openTrap(int i, File &f) {
     }
   } else {
     snprintf(path, sizeof(path), "%s%s/%s.json", dirName, traps[i].inbox ? "/inbox" : "",
-             traps[i].id);
+             trapId(i));
     f = SD.open(path, FILE_READ);
   }
   return (bool)f;
@@ -293,14 +297,14 @@ void parseRequest(const char *buf, int len, Request &r) {
 // Sizes the tables for a bundle of this many bytes in one go, so they rarely have to
 // grow: growing needs the old and the new block at once, which a fragmented heap may
 // not have. Per KB of the 2026 bundle: 2.2 traps, 3.3 alternatives, 4.6 conditions,
-// 135 bytes of match text; 10% more for slack.
+// 190 bytes of match text and ids; 10% more for slack.
 void reserve(size_t bundleBytes) {
   const long kb = (long)(bundleBytes / 1024) + 1;
   auto atMost = [](long n, int max) { return (int)(n < max ? n : max); };
   ensure(traps, capTraps, atMost(kb * 24 / 10, MAX_TRAPS), MAX_TRAPS);
   ensure(alts, capAlts, atMost(kb * 36 / 10, MAX_ALTS), MAX_ALTS);
   ensure(conds, capConds, atMost(kb * 51 / 10, MAX_CONDS), MAX_CONDS);
-  ensure(arena, capArena, atMost((long)bundleBytes * 15 / 100, ARENA), ARENA);
+  ensure(arena, capArena, atMost((long)bundleBytes * 21 / 100, ARENA), ARENA);
 }
 
 // After a load: let the board keep the match text outside the heap.
@@ -362,7 +366,7 @@ int trapsMatch(const Request &r, int *hits, int maxHits) {
   return n;
 }
 
-const char *trapId(int i) { return traps[i].id; }
+const char *trapId(int i) { return arena + traps[i].id; }
 Severity trapSeverity(int i) { return (Severity)traps[i].severity; }
 bool trapLowConfidence(int i) { return traps[i].low; }
 
