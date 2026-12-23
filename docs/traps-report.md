@@ -1,9 +1,9 @@
 # Trap generation report
 
-- KEV catalog 2026.12.18: 1861 exploited CVEs
-- nuclei-templates 9a086e4: 559 of them have an HTTP template
-- traps written: 491 (445 high confidence, 132 used by ransomware)
-- match strings, approx. RAM if all loaded: 36190 bytes
+- KEV catalog 2026.12.23: 1867 exploited CVEs
+- nuclei-templates 80b3f915: 561 of them have an HTTP template
+- traps written: 493 (447 high confidence, 132 used by ransomware)
+- match strings, approx. RAM if all loaded: 36406 bytes
 
 ## Skipped
 
@@ -13,6 +13,11 @@
 
 ## Added to KEV in the last 30 days, without a trap
 
+- 2026-12-23 CVE-2026-156442 Quantum CatDV: no public HTTP template yet
+- 2026-12-23 CVE-2026-156441 Quantum CatDV: no public HTTP template yet
+- 2026-12-23 CVE-2026-144980 Six Apart Movable Type: no public HTTP template yet
+- 2026-12-22 CVE-2026-145459 Apple iOS and iPadOS: no public HTTP template yet
+- 2026-12-22 CVE-2026-138442 ServiceNow ServiceNow AI Platform: no public HTTP template yet
 - 2026-12-18 CVE-2026-155117 Mitel MiCollab: no public HTTP template yet
 - 2026-12-18 CVE-2026-155112 Mitel MiCollab: no public HTTP template yet
 - 2026-12-18 CVE-2026-155111 Mitel MiCollab: no public HTTP template yet
@@ -23,7 +28,6 @@
 - 2026-12-18 CVE-2026-146868 Mitel MiCollab and MiVoice: no public HTTP template yet
 - 2026-12-18 CVE-2026-146859 Mitel MiCollab: no public HTTP template yet
 - 2026-12-18 CVE-2026-146857 Mitel MiCollab: no public HTTP template yet
-- 2026-12-17 CVE-2026-154269 Drupal Core: no public HTTP template yet
 - 2026-12-17 CVE-2026-151754 Barracuda Networks Email Security Gateway (ESG): no public HTTP template yet
 - 2026-12-17 CVE-2026-133146 Ping Identity PingAM: no public HTTP template yet
 - 2026-12-16 CVE-2026-58073 Veeam Service Provider Console: no public HTTP template yet
@@ -64,13 +68,11 @@
 - 2026-11-24 CVE-2026-132224 Optimizely Web Experimentation: no public HTTP template yet
 - 2026-11-24 CVE-2026-131914 Idunno AntiCsrf: no public HTTP template yet
 - 2026-11-23 CVE-2026-134624 N-able MailAssure: no public HTTP template yet
-- 2026-11-20 CVE-2026-76466 Cisco Expressway Series: no public HTTP template yet
-- 2026-11-20 CVE-2026-123890 Broadcom VMware vCenter: no public HTTP template yet
-- 2026-11-20 CVE-2025-42884 SAP NetWeaver: no public HTTP template yet
-- 2026-11-18 CVE-2024-10441 Synology DiskStation Manager (DSM): no public HTTP template yet
 
 ## Newest traps
 
+- 2026-12-23 CVE-2026-125615 (high) Movable Type - Command Injection
+- 2026-12-17 CVE-2026-154269 (high) Drupal Core JSON:API - Restricted Resource Information Disclosure
 - 2026-12-16 CVE-2022-0342 (high) Zyxel - Authentication Bypass
 - 2026-12-16 CVE-2024-25608 (high) Liferay Portal - Open Redirect
 - 2026-12-16 CVE-2024-37152 (high) Argo CD Unauthenticated Access to sensitive setting
@@ -84,5 +86,3 @@
 - 2026-12-11 CVE-2026-140097 (high) Vite Dev Server - Virtual Module Injection
 - 2026-11-27 CVE-2026-120705 (high) GeoServer - XML External Entity Injection
 - 2026-11-27 CVE-2026-129243 (high) GeoServer Service Security Bypass via Prefixed Service Name (x/WFS)
-- 2026-11-27 CVE-2026-136716 (high) Drupal Core < 10.6.23, 11.3.23, 11.4.14 - Exposed Installer Access Bypass
-- 2026-11-25 CVE-2023-25914 (low) Danfoss AK-SM 800A Series - Path Traversal
