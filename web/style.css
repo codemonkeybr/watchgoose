@@ -51,3 +51,8 @@ td:first-child, td:nth-child(2) { white-space: nowrap; }
 body[data-target] [data-board="any"],
 body[data-target="wio"] [data-board="wio"],
 body[data-target="cyd"] [data-board="cyd"] { display: revert; }
+
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.gallery figure { margin: 0; }
+.gallery img { width: 100%; height: auto; border-radius: 8px; display: block; }
+.gallery figcaption { color: var(--muted); font-size: 0.85rem; margin-top: 6px; text-align: center; }

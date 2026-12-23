@@ -17,6 +17,7 @@ rm -rf "$out"
 mkdir -p "$out/firmware" "$out/sdcard/cves"
 "$repo/tools/make-sdcard.sh" "$out/watchgoose-sdcard.zip"
 cp "$repo"/web/*.html "$repo"/web/*.js "$repo"/web/*.css "$out/"
+mkdir -p "$out/images" && cp "$repo"/docs/images/*.jpg "$out/images/"
 cp "$dist/watchgoose-wio-main.bin" "$cyd" "$out/firmware/"
 cat "$dist/SHA256SUMS" "$repo/boards/cyd/dist/SHA256SUMS" > "$out/firmware/SHA256SUMS"
 (cd "$dist" && zip -qrX "$out/firmware/watchgoose-wio-radio.zip" radio)
