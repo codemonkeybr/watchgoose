@@ -16,6 +16,14 @@ network has a reason to talk to it, so whoever does is scanning or attacking. Th
 goose recognises known attacks, honks (buzzer), shows them on its screen and writes
 every attempt to its SD card.
 
+## Screenshots
+
+| Cheap Yellow Display, idle | Wio Terminal, after a trap update |
+|---|---|
+| <img src="docs/images/cyd-idle.jpg" alt="watchgoose on the Cheap Yellow Display: five decoy ports shown as breakers, all quiet" width="420"> | <img src="docs/images/wio-bundle-update.jpg" alt="watchgoose on the Wio Terminal: a new signed trap bundle was installed" width="420"> |
+
+<img src="docs/images/cyd-bundle-update.jpg" alt="watchgoose on the Cheap Yellow Display announcing a new trap bundle" width="420">
+
 ## What it does
 
 - Pretends to be several machines at once: an old Apache, a Telnet/SSH/FTP box, an
